@@ -40,11 +40,79 @@ KIND_ICON = {"proc": "process", "file": "file", "ip": "globe", "net": "link"}
 e = html.escape
 
 
+# ------------------------------------------------------------------ background art
+def network_motif(w: int = 560, h: int = 440, seed: int = 7, color: str = BURGUNDY, opacity: float = 0.10,
+                  n: int = 26) -> str:
+    """A deterministic 'provenance graph' doodle (nodes + edges) as a data-URI SVG, for decorative backgrounds."""
+    x = seed
+    def rnd():  # tiny LCG so the pattern is identical on every run
+        nonlocal x
+        x = (1103515245 * x + 12345) % (2 ** 31)
+        return x / 2 ** 31
+    pts = [(30 + rnd() * (w - 60), 30 + rnd() * (h - 60)) for _ in range(n)]
+    edges = set()
+    for i, (ax, ay) in enumerate(pts):  # connect each node to its two nearest neighbours
+        near = sorted(range(n), key=lambda j: (pts[j][0] - ax) ** 2 + (pts[j][1] - ay) ** 2)[1:3]
+        edges |= {tuple(sorted((i, j))) for j in near}
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
+             f'fill="none" stroke="{color}" stroke-opacity="{opacity}" stroke-width="1.4">']
+    parts += [f'<line x1="{pts[i][0]:.0f}" y1="{pts[i][1]:.0f}" x2="{pts[j][0]:.0f}" y2="{pts[j][1]:.0f}"/>'
+              for i, j in sorted(edges)]
+    for k, (px, py) in enumerate(pts):
+        if k % 5 == 0:   # files as squares, processes as circles, a few hubs filled
+            parts.append(f'<rect x="{px - 5:.0f}" y="{py - 5:.0f}" width="10" height="10" rx="2"/>')
+        elif k % 7 == 0:
+            parts.append(f'<circle cx="{px:.0f}" cy="{py:.0f}" r="6" fill="{color}" fill-opacity="{opacity}"/>')
+        else:
+            parts.append(f'<circle cx="{px:.0f}" cy="{py:.0f}" r="4.5"/>')
+    parts.append("</svg>")
+    return "data:image/svg+xml;base64," + base64.b64encode("".join(parts).encode()).decode()
+
+
+_MOTIF_A = network_motif(seed=7, opacity=0.15)
+_MOTIF_B = network_motif(w=460, h=360, seed=31, n=20, opacity=0.12)
+_MOTIF_SIDE = network_motif(w=300, h=260, seed=11, n=14, opacity=0.13)
+_MOTIF_HERO = network_motif(w=420, h=200, seed=3, n=16, color="#FFFFFF", opacity=0.30)
+
 # ------------------------------------------------------------------ theme
 CSS = f"""<style>
+/* page background: soft rose glows + faint dot grid + two network doodles */
+.stApp {{
+  background-color: {BLUSH} !important;
+  background-image:
+    url("{_MOTIF_A}"), url("{_MOTIF_B}"),
+    radial-gradient(circle at 1px 1px, rgba(128,0,32,.10) 1px, transparent 0),
+    radial-gradient(1100px 560px at 100% 0%, rgba(247,202,201,.75), transparent 62%),
+    radial-gradient(900px 520px at 18% 100%, rgba(184,74,108,.13), transparent 60%),
+    linear-gradient(180deg, #FFF8F9 0%, {BLUSH} 55%, #FCEDEF 100%) !important;
+  background-repeat: no-repeat, no-repeat, repeat, no-repeat, no-repeat, no-repeat !important;
+  background-position: right -70px top 70px, left 360px bottom -50px, 0 0, 0 0, 0 0, 0 0 !important;
+  background-size: 560px auto, 460px auto, 22px 22px, auto, auto, auto !important;
+  background-attachment: fixed !important;
+}}
+[data-testid="stHeader"] {{ background: rgba(255,245,246,.55) !important; backdrop-filter: blur(10px); }}
+[data-testid="stMain"], [data-testid="stAppViewContainer"], [data-testid="stBottomBlockContainer"] {{ background: transparent !important; }}
+/* charts, tables and expanders sit on white cards so the pattern never competes with data */
+[data-testid="stVegaLiteChart"], [data-testid="stArrowVegaLiteChart"] {{ background: #fff; border: 1px solid {GRID};
+  border-radius: 14px; padding: 0; overflow: hidden; box-shadow: 0 1px 3px rgba(128,0,32,.06); }}
+[data-testid="stExpander"] details {{ background: #fff; border-radius: 12px; }}
+[data-testid="stDataFrame"] {{ background: #fff; border-radius: 10px; }}
+div[data-testid="stAlert"] {{ border-radius: 12px; }}
+.stTabs [data-baseweb="tab-list"] {{ background: rgba(255,255,255,.6); backdrop-filter: blur(6px); border-radius: 12px 12px 0 0;
+  padding: 4px 6px 0; }}
 .cd-hero, .cd-card, .cd-kpis, .cd-steps, .cd-chain, .cd-story, .cd-matrix, .cd-legend, .cd-checks {{ font-family: {FONT}; }}
 h1, h2, h3, h4 {{ color: {BURGUNDY}; font-weight: 700; letter-spacing: -0.01em; }}
-[data-testid="stSidebar"] {{ background: linear-gradient(180deg, {PINK} 0%, #FCE4E8 100%); }}
+[data-testid="stSidebar"] {{
+  background-color: {PINK} !important;
+  background-image: url("{_MOTIF_SIDE}"),
+    repeating-linear-gradient(135deg, rgba(128,0,32,.035) 0 1px, transparent 1px 12px),
+    linear-gradient(180deg, {PINK} 0%, #FCE4E8 60%, #FFF0F2 100%) !important;
+  background-repeat: no-repeat, repeat, no-repeat !important;
+  background-position: center bottom -30px, 0 0, 0 0 !important;
+  background-size: 300px auto, auto, auto !important;
+  border-right: 1px solid rgba(128,0,32,.12);
+}}
+[data-testid="stSidebar"] > div {{ background: transparent !important; }}
 [data-testid="stSidebar"] h2 {{ font-size: 1.05rem; text-transform: uppercase; letter-spacing: .06em; }}
 .block-container {{ padding-top: 3.2rem; }}
 div[data-testid="stMetric"] {{ background: #fff; border: 1px solid {GRID}; border-left: 4px solid {BURGUNDY};
@@ -55,7 +123,8 @@ div[data-testid="stMetric"] {{ background: #fff; border: 1px solid {GRID}; borde
 .stTabs [aria-selected="true"] {{ background: #fff; color: {BURGUNDY} !important; font-weight: 600; }}
 code {{ color: {BURGUNDY}; }}
 
-.cd-hero {{ background: linear-gradient(120deg, {BURGUNDY} 0%, #9E1F45 45%, {ROSE} 100%); color: #fff;
+.cd-hero {{ background: url("{_MOTIF_HERO}") right 20px center / 420px auto no-repeat,
+  linear-gradient(120deg, {BURGUNDY} 0%, #9E1F45 45%, {ROSE} 100%); color: #fff;
   border-radius: 18px; padding: 22px 28px; margin-bottom: 14px; position: relative; overflow: hidden;
   box-shadow: 0 8px 24px rgba(128,0,32,.18); }}
 .cd-hero:after {{ content: ""; position: absolute; right: -60px; top: -60px; width: 260px; height: 260px;
@@ -326,6 +395,8 @@ def pipeline_svg() -> str:
 
 # ------------------------------------------------------------------ Altair charts
 def _base(chart: alt.Chart) -> alt.Chart:
+    # padding lives inside the chart (not CSS) so Streamlit's width fitting keeps the plot inside its white card
+    chart = chart.properties(padding={"left": 14, "right": 18, "top": 12, "bottom": 8})
     return chart.configure_axis(gridColor=GRID, domainColor=NEUTRAL, tickColor=NEUTRAL, labelColor=MUTED,
                                 titleColor=MUTED, labelFont=FONT, titleFont=FONT, titleFontWeight=600) \
         .configure_view(strokeWidth=0).configure_legend(labelColor=INK, titleColor=MUTED, labelFont=FONT,
