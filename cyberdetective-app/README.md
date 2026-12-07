@@ -9,6 +9,18 @@ hypothesis agent (local LLM or rules) explains it, and a critic agent checks eve
 The reference scenario is CADETS E3, **2018-04-06, "Nginx Backdoor w/ Drakon In-Memory"** (3:20–4:09 PM UTC),
 contained in `ta1-cadets-e3-official.json.2`.
 
+> **In the team repository** this app lives in the `cyberdetective-app/` folder. Run every command in this README
+> from inside that folder:
+>
+> ```
+> git clone https://github.com/jasminashraf929-byte/CyberDetective.git
+> cd CyberDetective/cyberdetective-app
+> ```
+>
+> Then follow **Install** below and start the app with `streamlit run app.py`. To try it, upload
+> `samples/cadets_e3_0406_1445-1609.json.gz`, choose **Rules** and press **Start investigation**;
+> `samples/README.md` lists the output you should get.
+
 ```
 CDM18 JSON lines (.json, .json.N, .gz, .tar.gz, or a folder)
      │  cdm/source.py  streaming reader (never loads the file into memory)
