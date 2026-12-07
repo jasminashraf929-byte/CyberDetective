@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 
-from ..models import ts_of
+from ..models import dt12, ts_of
 from .base import Agent
 from .context import Context, unusual_exec_location
 
@@ -81,7 +81,7 @@ class SystemEventsAgent(Agent):
                              (m.get("last_ts", 0) - 600 * 10**9,))
         if sum(tail) / len(tail) >= 0.5 * typical and not shutdown:
             gaps.append({"kind": "abrupt_end", "ts": str(last),
-                         "text": f"The trace stops abruptly at {last:%Y-%m-%d %H:%M:%S} UTC while activity was at "
+                         "text": f"The trace stops abruptly at {dt12(last)} UTC while activity was at "
                                  f"{sum(tail) / len(tail):.0f} events/min (median {typical}/min) and no shutdown "
                                  "command was seen — consistent with a crash or sensor loss. Anything after this "
                                  "point is invisible."})
@@ -89,7 +89,7 @@ class SystemEventsAgent(Agent):
         for a, b in zip(mins, mins[1:]):
             if b - a > 10:
                 gaps.append({"kind": "silence", "ts": str(ts_of(a * 60 * 10**9)),
-                             "text": f"No events for {b - a} minutes after {ts_of(a * 60 * 10**9):%Y-%m-%d %H:%M} UTC."})
+                             "text": f"No events for {b - a} minutes after {dt12(ts_of(a * 60 * 10**9), seconds=False)} UTC."})
         if m.get("n_principals", 0) == 0:
             gaps.append({"kind": "no_principals", "ts": None,
                          "text": "No Principal records in the input: user names are not resolvable; identities are "

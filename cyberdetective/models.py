@@ -22,6 +22,25 @@ def ts_of(ns: int | None) -> pd.Timestamp:
     return pd.Timestamp(int(ns or 0), unit="ns", tz="UTC")
 
 
+def t12(ts, seconds: bool = True) -> str:
+    """Clock time on a 12-hour dial, e.g. '3:20:12 PM' (no leading zero; portable — Windows strftime has no %-I)."""
+    if ts is None or (isinstance(ts, str) and not ts.strip()):
+        return "—"
+    t = pd.Timestamp(ts)
+    if pd.isna(t):
+        return "—"
+    sec = f":{t.second:02d}" if seconds else ""
+    return f"{t.hour % 12 or 12}:{t.minute:02d}{sec} {'AM' if t.hour < 12 else 'PM'}"
+
+
+def dt12(ts, seconds: bool = True) -> str:
+    """Date plus 12-hour clock time, e.g. '2018-04-06 3:20:12 PM'."""
+    if ts is None or (isinstance(ts, str) and not ts.strip()):
+        return "—"
+    t = pd.Timestamp(ts)
+    return "—" if pd.isna(t) else f"{t:%Y-%m-%d} {t12(t, seconds)}"
+
+
 @dataclass
 class Finding:
     id: str
@@ -83,7 +102,7 @@ class Finding:
     def brief(self) -> dict:
         """Compact form sent to the LLM — no raw records, only what the agents established."""
         return {
-            "id": self.id, "time": self.ts_start.strftime("%Y-%m-%d %H:%M:%S"),
+            "id": self.id, "time": dt12(self.ts_start),
             "tactic": self.tactic, "technique": f"{self.technique_id} {self.technique}",
             "title": self.title, "processes": self.process_labels(), "files": self.files,
             "remote_ips": self.ips, "severity": self.severity, "confidence": self.confidence,

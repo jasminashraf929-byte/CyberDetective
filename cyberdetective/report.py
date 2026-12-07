@@ -12,7 +12,7 @@ from collections import defaultdict
 
 import pandas as pd
 
-from .models import SEVERITY_RANK, Finding, ts_of
+from .models import SEVERITY_RANK, Finding, dt12, t12, ts_of
 
 ACTIONS = {
     "T1190": "Patch or isolate the exploited network service; review its inbound request logs for the exploit and block the source.",
@@ -92,7 +92,7 @@ def executive_summary(result: dict, llm) -> str:
     end = max(f.ts_end for f in primary)
     gap = next((g for g in corr.get("gaps", []) if g["kind"] == "abrupt_end"), None)
     entry = corr.get("root_cause", [])
-    return (f"Between {primary[0].ts_start:%Y-%m-%d %H:%M:%S} and {end:%H:%M:%S} UTC, CyberDetective reconstructed "
+    return (f"Between {dt12(primary[0].ts_start)} and {t12(end)} UTC, CyberDetective reconstructed "
             f"{len(corr['sequence'])} attack stage(s) ({' → '.join(corr['sequence'])}) on {a.get('host')} "
             f"({', '.join(a.get('host_ips', []))}), involving process(es) {', '.join(procs[:6])}, file(s) "
             f"{', '.join(a.get('files', [])[:5]) or 'none'} and external peer(s) "
@@ -114,20 +114,20 @@ def build_report(result: dict, llm=None) -> str:
     ev = result.get("evidence", {})
     L = ["# CyberDetective — Forensic Investigation Report", ""]
     L += [f"*Evidence:* {', '.join(m.get('sources', []))}  ",
-          f"*Trace span:* {ts_of(m.get('first_ts')):%Y-%m-%d %H:%M:%S} → {ts_of(m.get('last_ts')):%Y-%m-%d %H:%M:%S} UTC  ",
-          f"*Generated:* {pd.Timestamp.now(tz='UTC'):%Y-%m-%d %H:%M UTC}  ",
+          f"*Trace span:* {dt12(ts_of(m.get('first_ts')))} → {dt12(ts_of(m.get('last_ts')))} UTC  ",
+          f"*Generated:* {dt12(pd.Timestamp.now(tz='UTC'), seconds=False)} UTC  ",
           f"*Reasoning engine:* {result['engine']}", ""]
     L += ["## 1. Attack summary", "", executive_summary(result, llm), ""]
 
     L += ["## 2. Reconstructed attack stages (chronological)", ""]
     if corr.get("root_cause"):
         r = corr["root_cause"][0]
-        L += [f"**Entry point (backward tracking):** {r['label']} → {r['into']} at {r['ts'][:19]} UTC "
+        L += [f"**Entry point (backward tracking):** {r['label']} → {r['into']} at {dt12(r['ts'])} UTC "
               f"({r['type']}, event `{r['uuid']}`)", ""]
     L += ["| Time (UTC) | Stage | ATT&CK | Finding | Entities | Evidence (CDM event UUIDs) |", "|---|---|---|---|---|---|"]
     for f in primary:
         ids = ", ".join(f"`{e}`" for e in f.evidence_ids[:2]) + (f" +{len(f.evidence_ids) - 2}" if len(f.evidence_ids) > 2 else "")
-        L.append(f"| {f.ts_start:%H:%M:%S} | {f.tactic} | {f.technique_id} | {f.id} {f.title} | {_ents(f)} | {ids} |")
+        L.append(f"| {t12(f.ts_start)} | {f.tactic} | {f.technique_id} | {f.id} {f.title} | {_ents(f)} | {ids} |")
     L += ["", f"**Stage sequence:** {' → '.join(corr['sequence']) or '—'}", ""]
 
     a = corr["assets"]
@@ -192,7 +192,7 @@ def build_report(result: dict, llm=None) -> str:
     if corr["others"]:
         L += ["## 9. Activity assessed as separate from this incident", ""]
         for cl in corr["others"][:12]:
-            L.append(f"- {cl[0].ts_start:%Y-%m-%d %H:%M} — " + "; ".join(f"{f.id} {f.title}" for f in cl[:3])
+            L.append(f"- {dt12(cl[0].ts_start, seconds=False)} — " + "; ".join(f"{f.id} {f.title}" for f in cl[:3])
                      + (f" (+{len(cl) - 3})" if len(cl) > 3 else ""))
         L.append("")
 
@@ -210,7 +210,7 @@ def build_report(result: dict, llm=None) -> str:
                 continue
             agg = rec.get("aggregate")
             note = (f" — representative of {agg['count']} {rec['type']} event(s) between "
-                    f"{ts_of(agg['first_ts']):%H:%M:%S} and {ts_of(agg['last_ts']):%H:%M:%S}") if agg else ""
+                    f"{t12(ts_of(agg['first_ts']))} and {t12(ts_of(agg['last_ts']))}") if agg else ""
             L += [f"**Event `{e}`**{note}", "", "```json", (rec.get("raw") or "")[:2500], "```", ""]
     calls = result.get("llm_calls") or []
     L += ["## Appendix B — LLM usage", ""]

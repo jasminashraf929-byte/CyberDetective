@@ -42,7 +42,7 @@ class Orchestrator:
         self.timings: dict[str, float] = {}
 
     def _log(self, cb: Trace | None, frm: str, to: str, msg: str):
-        entry = {"t": time.strftime("%H:%M:%S"), "from": frm, "to": to, "msg": msg}
+        entry = {"t": time.strftime("%I:%M:%S %p").lstrip("0"), "from": frm, "to": to, "msg": msg}
         self.trace.append(entry)
         if cb:
             cb(frm, to, msg)

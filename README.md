@@ -6,7 +6,7 @@ out on its own whether an attack happened, how it unfolded and what it touched. 
 behaviour, a correlation agent links it through the provenance graph into a chronological multi-stage incident, a
 hypothesis agent (local LLM or rules) explains it, and a critic agent checks every claim against the raw records.
 
-The reference scenario is CADETS E3, **2018-04-06, "Nginx Backdoor w/ Drakon In-Memory"** (15:20–16:09 UTC),
+The reference scenario is CADETS E3, **2018-04-06, "Nginx Backdoor w/ Drakon In-Memory"** (3:20–4:09 PM UTC),
 contained in `ta1-cadets-e3-official.json.2`.
 
 ```
@@ -95,10 +95,10 @@ Tabs:
   remote addresses, record types.
 * **Timeline**: interactive stage timeline plus process activity lanes (each involved process's lifetime, with its
   findings marked).
-* **ATT&CK matrix**: navigator-style matrix, one column per tactic and one tile per detected technique, coloured by
+* **ATT&CK**: navigator-style matrix, one column per tactic and one tile per detected technique, coloured by
   severity.
-* **Provenance graph**: processes, files, flows and remote IPs, or the finding-level attack path.
-* **Findings & evidence**: each finding with its raw CDM records and event UUIDs.
+* **Graph**: processes, files, flows and remote IPs, or the finding-level attack path.
+* **Evidence**: each finding with its raw CDM records and event UUIDs.
 * **Hypotheses**: confidence chart plus the critic's checks per hypothesis.
 * **Evaluation**: metric tiles and a precision/recall/F1 chart.
 * **Report**: Markdown, HTML and JSON downloads.
@@ -133,10 +133,10 @@ The **Evaluation** tab and `--evaluate` compare the reconstructed incident with
 | Node-level P/R/F1 | CDM UUIDs in the incident's provenance subgraph vs the labelled node CSV |
 | ATT&CK overlap | technique IDs (sub-technique matches parent) vs the team's mapping of the official narrative |
 | Stage order | Kendall τ between predicted and ground-truth stage sequences |
-| Time window | fraction of incident findings inside 15:20–16:09 UTC, start offset |
+| Time window | fraction of incident findings inside 3:20–4:09 PM UTC, start offset |
 
 Anything the ground truth cannot support is reported as **N/A** with the reason. Result on `.json.2`
-(rule-based engine): incident of 11 findings from 15:20:12 to 16:08:46; entity F1 0.78 (0.86 on observable IoCs,
+(rule-based engine): incident of 11 findings from 3:20:12 PM to 4:08:46 PM; entity F1 0.78 (0.86 on observable IoCs,
 external IPs 5/5 observable); node-level P 0.62 / R 1.00; ATT&CK P 0.56 / R 0.50; stage-order τ 0.87; 100 % of
 incident findings inside the official window.
 
@@ -165,7 +165,7 @@ then choose Ollama with host `http://localhost:11435` in the sidebar. The fake m
 
 ## Limitations
 
-* **The trace ends at 16:08:59 UTC** — the host crashed during the attack, so later activity is not visible. The
+* **The trace ends at 4:08:59 PM UTC** — the host crashed during the attack, so later activity is not visible. The
   report raises this as a visibility gap.
 * **Failed connections leave no NetFlowObject**, and some IoCs from the official report never appear in the trace;
   entity recall against the full IoC list therefore has a ceiling (reported as the "observable" metric).

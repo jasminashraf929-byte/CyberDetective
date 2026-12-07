@@ -18,7 +18,7 @@ import pandas as pd
 
 from .icons import css as icon_css
 from .icons import icon
-from .models import SEVERITY_RANK, STAGES, ts_of
+from .models import SEVERITY_RANK, STAGES, dt12, t12, ts_of
 
 BURGUNDY, ROSE, PINK, BLUSH, INK, MUTED = "#800020", "#B84A6C", "#F7CAC9", "#FFF5F6", "#3B0A1B", "#8A6670"
 GRID, NEUTRAL = "#F1D9DE", "#CBB7BD"
@@ -40,10 +40,11 @@ KIND_ICON = {"proc": "process", "file": "file", "ip": "globe", "net": "link"}
 e = html.escape
 
 
-# ------------------------------------------------------------------ background art
+# ------------------------------------------------------------------ decorative art
 def network_motif(w: int = 560, h: int = 440, seed: int = 7, color: str = BURGUNDY, opacity: float = 0.10,
                   n: int = 26) -> str:
-    """A deterministic 'provenance graph' doodle (nodes + edges) as a data-URI SVG, for decorative backgrounds."""
+    """A deterministic 'provenance graph' drawing (nodes + edges) as a data-URI SVG. Used only in the hero's own
+    art column, never behind text."""
     x = seed
     def rnd():  # tiny LCG so the pattern is identical on every run
         nonlocal x
@@ -55,96 +56,123 @@ def network_motif(w: int = 560, h: int = 440, seed: int = 7, color: str = BURGUN
         near = sorted(range(n), key=lambda j: (pts[j][0] - ax) ** 2 + (pts[j][1] - ay) ** 2)[1:3]
         edges |= {tuple(sorted((i, j))) for j in near}
     parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" '
-             f'fill="none" stroke="{color}" stroke-opacity="{opacity}" stroke-width="1.4">']
+             f'fill="none" stroke="{color}" stroke-opacity="{opacity}" stroke-width="1.6">']
     parts += [f'<line x1="{pts[i][0]:.0f}" y1="{pts[i][1]:.0f}" x2="{pts[j][0]:.0f}" y2="{pts[j][1]:.0f}"/>'
               for i, j in sorted(edges)]
     for k, (px, py) in enumerate(pts):
         if k % 5 == 0:   # files as squares, processes as circles, a few hubs filled
-            parts.append(f'<rect x="{px - 5:.0f}" y="{py - 5:.0f}" width="10" height="10" rx="2"/>')
-        elif k % 7 == 0:
-            parts.append(f'<circle cx="{px:.0f}" cy="{py:.0f}" r="6" fill="{color}" fill-opacity="{opacity}"/>')
+            parts.append(f'<rect x="{px - 6:.0f}" y="{py - 6:.0f}" width="12" height="12" rx="3"/>')
+        elif k % 4 == 0:
+            parts.append(f'<circle cx="{px:.0f}" cy="{py:.0f}" r="7" fill="{color}" fill-opacity="{opacity * .8:.2f}"/>')
         else:
-            parts.append(f'<circle cx="{px:.0f}" cy="{py:.0f}" r="4.5"/>')
+            parts.append(f'<circle cx="{px:.0f}" cy="{py:.0f}" r="5"/>')
     parts.append("</svg>")
     return "data:image/svg+xml;base64," + base64.b64encode("".join(parts).encode()).decode()
 
 
-_MOTIF_A = network_motif(seed=7, opacity=0.15)
-_MOTIF_B = network_motif(w=460, h=360, seed=31, n=20, opacity=0.12)
-_MOTIF_SIDE = network_motif(w=300, h=260, seed=11, n=14, opacity=0.13)
-_MOTIF_HERO = network_motif(w=420, h=200, seed=3, n=16, color="#FFFFFF", opacity=0.30)
+_HERO_ART = network_motif(w=300, h=170, seed=3, n=15, color="#FFFFFF", opacity=0.75)
 
 # ------------------------------------------------------------------ theme
 CSS = f"""<style>
-/* page background: soft rose glows + faint dot grid + two network doodles */
+/* page: a soft aurora of rose light (colour only: no lines or shapes ever sit behind text) */
 .stApp {{
-  background-color: {BLUSH} !important;
+  background-color: #FFF7F8 !important;
   background-image:
-    url("{_MOTIF_A}"), url("{_MOTIF_B}"),
-    radial-gradient(circle at 1px 1px, rgba(128,0,32,.10) 1px, transparent 0),
-    radial-gradient(1100px 560px at 100% 0%, rgba(247,202,201,.75), transparent 62%),
-    radial-gradient(900px 520px at 18% 100%, rgba(184,74,108,.13), transparent 60%),
-    linear-gradient(180deg, #FFF8F9 0%, {BLUSH} 55%, #FCEDEF 100%) !important;
-  background-repeat: no-repeat, no-repeat, repeat, no-repeat, no-repeat, no-repeat !important;
-  background-position: right -70px top 70px, left 360px bottom -50px, 0 0, 0 0, 0 0, 0 0 !important;
-  background-size: 560px auto, 460px auto, 22px 22px, auto, auto, auto !important;
+    radial-gradient(52rem 34rem at 108% -10%, rgba(247,202,201,.95), rgba(247,202,201,0) 62%),
+    radial-gradient(40rem 30rem at 30% -18%, rgba(255,224,230,.9), rgba(255,224,230,0) 60%),
+    radial-gradient(46rem 32rem at -12% 110%, rgba(184,74,108,.16), rgba(184,74,108,0) 60%),
+    radial-gradient(36rem 26rem at 100% 105%, rgba(128,0,32,.08), rgba(128,0,32,0) 60%),
+    linear-gradient(165deg, #FFFBFC 0%, #FFF4F6 50%, #FCEBEF 100%) !important;
   background-attachment: fixed !important;
 }}
-[data-testid="stHeader"] {{ background: rgba(255,245,246,.55) !important; backdrop-filter: blur(10px); }}
+[data-testid="stHeader"] {{ background: linear-gradient(90deg, {BURGUNDY}, {ROSE} 55%, {PINK}) top / 100% 3px no-repeat,
+  rgba(255,248,249,.72) !important; backdrop-filter: blur(12px); }}
 [data-testid="stMain"], [data-testid="stAppViewContainer"], [data-testid="stBottomBlockContainer"] {{ background: transparent !important; }}
-/* charts, tables and expanders sit on white cards so the pattern never competes with data */
+.block-container {{ padding-top: 3.4rem; }}
+h1, h2, h3, h4 {{ color: {BURGUNDY}; font-weight: 700; letter-spacing: -0.01em; }}
+code {{ color: {BURGUNDY}; }}
+
+/* content surfaces: charts, tables, expanders and alerts sit on white cards */
 [data-testid="stVegaLiteChart"], [data-testid="stArrowVegaLiteChart"] {{ background: #fff; border: 1px solid {GRID};
   border-radius: 14px; padding: 0; overflow: hidden; box-shadow: 0 1px 3px rgba(128,0,32,.06); }}
-[data-testid="stExpander"] details {{ background: #fff; border-radius: 12px; }}
+[data-testid="stExpander"] details {{ background: #fff; border-radius: 12px; border-color: {GRID}; }}
 [data-testid="stDataFrame"] {{ background: #fff; border-radius: 10px; }}
 div[data-testid="stAlert"] {{ border-radius: 12px; }}
-.stTabs [data-baseweb="tab-list"] {{ background: rgba(255,255,255,.6); backdrop-filter: blur(6px); border-radius: 12px 12px 0 0;
-  padding: 4px 6px 0; }}
-.cd-hero, .cd-card, .cd-kpis, .cd-steps, .cd-chain, .cd-story, .cd-matrix, .cd-legend, .cd-checks {{ font-family: {FONT}; }}
-h1, h2, h3, h4 {{ color: {BURGUNDY}; font-weight: 700; letter-spacing: -0.01em; }}
-[data-testid="stSidebar"] {{
-  background-color: {PINK} !important;
-  background-image: url("{_MOTIF_SIDE}"),
-    repeating-linear-gradient(135deg, rgba(128,0,32,.035) 0 1px, transparent 1px 12px),
-    linear-gradient(180deg, {PINK} 0%, #FCE4E8 60%, #FFF0F2 100%) !important;
-  background-repeat: no-repeat, repeat, no-repeat !important;
-  background-position: center bottom -30px, 0 0, 0 0 !important;
-  background-size: 300px auto, auto, auto !important;
-  border-right: 1px solid rgba(128,0,32,.12);
-}}
-[data-testid="stSidebar"] > div {{ background: transparent !important; }}
-[data-testid="stSidebar"] h2 {{ font-size: 1.05rem; text-transform: uppercase; letter-spacing: .06em; }}
-.block-container {{ padding-top: 3.2rem; }}
+.stTabs [role="tablist"] {{ gap: 4px; flex-wrap: wrap; overflow: visible !important; background: rgba(255,255,255,.7);
+  backdrop-filter: blur(8px); border: 1px solid {GRID}; border-radius: 14px; padding: 5px; }}
+.stTabs [role="tab"] {{ border-radius: 10px; padding: 6px 11px; height: auto; margin: 0 !important; flex: none; }}
+.stTabs [aria-selected="true"] {{ background: {BURGUNDY}; color: #fff !important; font-weight: 600;
+  box-shadow: 0 2px 8px rgba(128,0,32,.25); }}
+.stTabs [aria-selected="true"] p, .stTabs [aria-selected="true"] span {{ color: #fff !important; }}
+.stTabs [data-baseweb="tab-highlight"], .stTabs [data-baseweb="tab-border"],
+.stTabs button[aria-label^="Scroll tabs"] {{ display: none !important; }}
 div[data-testid="stMetric"] {{ background: #fff; border: 1px solid {GRID}; border-left: 4px solid {BURGUNDY};
   border-radius: 12px; padding: 10px 14px; box-shadow: 0 1px 2px rgba(128,0,32,.06); }}
 [data-testid="stMetricValue"] {{ color: {BURGUNDY}; }}
-.stTabs [data-baseweb="tab-list"] {{ gap: 4px; border-bottom: 1px solid {GRID}; }}
-.stTabs [data-baseweb="tab"] {{ border-radius: 10px 10px 0 0; padding: 8px 14px; }}
-.stTabs [aria-selected="true"] {{ background: #fff; color: {BURGUNDY} !important; font-weight: 600; }}
-code {{ color: {BURGUNDY}; }}
+.cd-hero, .cd-card, .cd-kpis, .cd-steps, .cd-chain, .cd-story, .cd-matrix, .cd-legend, .cd-checks, .cd-brand,
+.cd-side, .cd-sidefoot {{ font-family: {FONT}; }}
 
-.cd-hero {{ background: url("{_MOTIF_HERO}") right 20px center / 420px auto no-repeat,
-  linear-gradient(120deg, {BURGUNDY} 0%, #9E1F45 45%, {ROSE} 100%); color: #fff;
-  border-radius: 18px; padding: 22px 28px; margin-bottom: 14px; position: relative; overflow: hidden;
-  box-shadow: 0 8px 24px rgba(128,0,32,.18); }}
-.cd-hero:after {{ content: ""; position: absolute; right: -60px; top: -60px; width: 260px; height: 260px;
-  border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.18), rgba(255,255,255,0) 70%); }}
-.cd-hero h1 {{ color: #fff; margin: 0; font-size: 2.1rem; font-weight: 800; display: flex; align-items: center; gap: 12px; }}
-.cd-hero p {{ margin: 6px 0 12px; opacity: .92; max-width: 900px; }}
+/* sidebar: clean white panel, grouped cards, rounded controls */
+[data-testid="stSidebar"] {{ background: linear-gradient(180deg, #FFFFFF 0%, #FFF8F9 100%) !important;
+  border-right: 1px solid {GRID}; box-shadow: 6px 0 28px rgba(128,0,32,.05); }}
+[data-testid="stSidebar"] > div {{ background: transparent !important; }}
+[data-testid="stSidebarHeader"] {{ height: 2.6rem; min-height: 2.6rem; }}
+[data-testid="stSidebarUserContent"] {{ padding-top: 0; }}
+[data-testid="stSidebar"] [data-testid="stLayoutWrapper"] > [data-testid="stVerticalBlock"] {{ background: #fff;
+  border-color: {GRID} !important; border-radius: 16px !important; padding: 14px 13px !important;
+  box-shadow: 0 1px 3px rgba(128,0,32,.05); }}
+[data-testid="stSidebar"] [data-baseweb="input"], [data-testid="stSidebar"] [data-baseweb="select"] > div,
+[data-testid="stSidebar"] [data-baseweb="base-input"] {{ border-radius: 10px !important; }}
+[data-testid="stSidebar"] [data-testid="stFileUploaderDropzone"] {{ background: {BLUSH}; border: 1.5px dashed #E3AEBB;
+  border-radius: 12px; }}
+[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {{ font-size: .82rem; font-weight: 600; color: {INK}; }}
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {{ font-size: .76rem; line-height: 1.4; }}
+[data-testid="stSidebar"] [data-testid="stExpander"] details {{ border-radius: 16px; }}
+.cd-brand {{ display: flex; align-items: center; gap: 12px; padding: 2px 2px 14px; margin-bottom: 4px;
+  border-bottom: 1px solid {GRID}; }}
+.cd-brand .lg {{ width: 42px; height: 42px; flex: none; border-radius: 12px; display: flex; align-items: center;
+  justify-content: center; font-size: 1.35rem; color: #fff; background: linear-gradient(135deg, {BURGUNDY}, {ROSE});
+  box-shadow: 0 4px 12px rgba(128,0,32,.25); }}
+.cd-brand b {{ display: block; font-size: 1.08rem; color: {INK}; line-height: 1.2; }}
+.cd-brand small {{ display: block; color: {MUTED}; font-size: .74rem; }}
+.cd-side {{ display: flex; align-items: center; gap: 9px; margin: 2px 0 0; }}
+.cd-side .num {{ width: 26px; height: 26px; flex: none; border-radius: 8px; display: flex; align-items: center;
+  justify-content: center; background: {BLUSH}; color: {BURGUNDY}; border: 1px solid {GRID}; font-size: .95rem; }}
+.cd-side b {{ font-size: .9rem; color: {INK}; display: block; line-height: 1.2; }}
+.cd-side small {{ font-size: .72rem; color: {MUTED}; display: block; line-height: 1.25; }}
+.cd-sidefoot {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }}
+.cd-pill {{ display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 3px 10px; font-size: .72rem;
+  font-weight: 600; background: {BLUSH}; border: 1px solid {GRID}; color: #6B2C3E; }}
+.cd-pill.on {{ background: {BURGUNDY}; border-color: {BURGUNDY}; color: #fff; }}
+
+/* hero: text column + its own art column (the drawing never sits behind the words) */
+.cd-hero {{ display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 28px; align-items: center;
+  background: linear-gradient(120deg, {BURGUNDY} 0%, #9E1F45 50%, {ROSE} 100%); color: #fff;
+  border-radius: 20px; padding: 24px 28px; margin-bottom: 14px; box-shadow: 0 10px 28px rgba(128,0,32,.20); }}
+.cd-hero .eyebrow {{ font-size: .72rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; opacity: .8; }}
+.cd-hero h1 {{ color: #fff; margin: 4px 0 0; padding: 0; font-size: 2.1rem; font-weight: 800; display: flex;
+  align-items: center; gap: 12px; }}
+.cd-hero p {{ margin: 6px 0 12px; opacity: .92; max-width: 820px; }}
+.cd-hero .art {{ height: 170px; border-radius: 16px; background: rgba(255,255,255,.08) url("{_HERO_ART}") center / contain no-repeat;
+  border: 1px solid rgba(255,255,255,.18); }}
+@media (max-width: 1150px) {{ .cd-hero {{ grid-template-columns: 1fr; }} .cd-hero .art {{ display: none; }} }}
 .cd-chip {{ display: inline-block; background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.35);
   color: #fff; border-radius: 999px; padding: 3px 11px; margin: 0 6px 4px 0; font-size: .78rem; }}
 
-.cd-steps {{ display: flex; gap: 0; margin: 4px 0 14px; flex-wrap: wrap; }}
-.cd-step {{ display: flex; align-items: center; gap: 8px; color: {MUTED}; font-size: .78rem; font-weight: 500;
-  padding-right: 6px; margin-bottom: 4px; }}
-.cd-step .n {{ width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center;
-  justify-content: center; border: 2px solid {NEUTRAL}; background: #fff; font-size: .75rem; font-weight: 700; }}
+.cd-steps {{ display: grid; gap: 0; margin: 4px 0 16px; padding: 12px 6px 10px; background: rgba(255,255,255,.75);
+  border: 1px solid {GRID}; border-radius: 16px; }}
+.cd-step {{ position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center;
+  color: {MUTED}; font-size: .74rem; font-weight: 600; line-height: 1.2; padding: 0 4px; }}
+.cd-step:not(:first-child)::before {{ content: ""; position: absolute; top: 12px; right: 50%; width: 100%; height: 2px;
+  background: {GRID}; }}
+.cd-step .n {{ position: relative; z-index: 1; width: 26px; height: 26px; border-radius: 50%; display: flex;
+  align-items: center; justify-content: center; border: 2px solid {NEUTRAL}; background: #fff; font-size: .74rem;
+  font-weight: 700; }}
 .cd-step.done {{ color: {BURGUNDY}; }}
+.cd-step.done::before {{ background: {BURGUNDY}; }}
 .cd-step.done .n {{ background: {BURGUNDY}; border-color: {BURGUNDY}; color: #fff; }}
-.cd-step .bar {{ width: 16px; height: 2px; background: {NEUTRAL}; }}
-.cd-step.done .bar {{ background: {BURGUNDY}; }}
 
-.cd-kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; margin: 8px 0 16px; }}
+.cd-kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); gap: 10px; margin: 8px 0 16px; }}
 .cd-kpi {{ background: #fff; border: 1px solid {GRID}; border-radius: 14px; padding: 12px 14px;
   box-shadow: 0 1px 2px rgba(128,0,32,.05); }}
 .cd-kpi .lab {{ color: {MUTED}; font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }}
@@ -193,8 +221,8 @@ code {{ color: {BURGUNDY}; }}
 .cd-tag {{ display: inline-block; background: {BLUSH}; border: 1px solid {GRID}; color: #6B2C3E; border-radius: 6px;
   padding: 1px 7px; font-size: .74rem; margin: 2px 4px 0 0; font-family: ui-monospace, Menlo, Consolas, monospace; }}
 
-.cd-matrix {{ display: grid; grid-auto-flow: column; grid-auto-columns: minmax(122px, 1fr); gap: 8px; overflow-x: auto;
-  padding-bottom: 6px; }}
+.cd-matrix {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 14px 8px;
+  align-items: start; padding-bottom: 6px; }}
 .cd-col .h {{ background: {INK}; color: #fff; border-radius: 10px 10px 4px 4px; padding: 8px 8px; font-size: .74rem;
   font-weight: 700; text-align: center; min-height: 48px; }}
 .cd-col.off .h {{ background: #E8D9DD; color: {MUTED}; }}
@@ -215,18 +243,33 @@ code {{ color: {BURGUNDY}; }}
 """ + icon_css() + "\n</style>"
 
 
-def hero(title: str, subtitle: str, chips: list[str], icon_name: str = "logo") -> str:
-    return (f'<div class="cd-hero"><h1>{icon(icon_name)}{e(title)}</h1><p>{e(subtitle)}</p>'
-            + "".join(f'<span class="cd-chip">{e(c)}</span>' for c in chips) + "</div>")
+def hero(title: str, subtitle: str, chips: list[str], icon_name: str = "logo", eyebrow: str = "") -> str:
+    eb = f'<div class="eyebrow">{e(eyebrow)}</div>' if eyebrow else ""
+    return (f'<div class="cd-hero"><div>{eb}<h1>{icon(icon_name)}{e(title)}</h1><p>{e(subtitle)}</p>'
+            + "".join(f'<span class="cd-chip">{e(c)}</span>' for c in chips)
+            + '</div><div class="art" role="img" aria-label="provenance graph illustration"></div></div>')
+
+
+def brand(title: str, subtitle: str) -> str:
+    return (f'<div class="cd-brand"><span class="lg">{icon("logo")}</span>'
+            f'<div><b>{e(title)}</b><small>{e(subtitle)}</small></div></div>')
+
+
+def side_head(icon_name: str, title: str, sub: str = "") -> str:
+    return (f'<div class="cd-side"><span class="num">{icon(icon_name)}</span><div><b>{e(title)}</b>'
+            + (f"<small>{e(sub)}</small>" if sub else "") + "</div></div>")
+
+
+def pills(items: list[tuple[str, str, bool]]) -> str:
+    """items: (icon name, text, highlighted)"""
+    return '<div class="cd-sidefoot">' + "".join(
+        f'<span class="cd-pill{" on" if on else ""}">{icon(ic)}{e(t)}</span>' for ic, t, on in items) + "</div>"
 
 
 def stepper(steps: list[str], done: int) -> str:
-    out = []
-    for i, s in enumerate(steps):
-        bar = '<span class="bar"></span>' if i < len(steps) - 1 else ""
-        out.append(f'<div class="cd-step{" done" if i < done else ""}"><span class="n">{icon("check") if i < done else i + 1}'
-                   f'</span>{e(s)}{bar}</div>')
-    return '<div class="cd-steps">' + "".join(out) + "</div>"
+    cells = "".join(f'<div class="cd-step{" done" if i < done else ""}"><span class="n">'
+                    f'{icon("check") if i < done else i + 1}</span>{e(s)}</div>' for i, s in enumerate(steps))
+    return f'<div class="cd-steps" style="grid-template-columns:repeat({len(steps)},minmax(0,1fr))">{cells}</div>'
 
 
 def kpis(items: list[tuple]) -> str:
@@ -276,7 +319,7 @@ def kill_chain(findings) -> str:
             first = min(f.ts_start for f in fs)
             cells.append(f'<div class="cd-stage on">{icon(TACTIC_ICON.get(s, ""), "ic")}'
                          f'<span class="nm">{e(s)}</span><span class="ct">{len(fs)}</span>'
-                         f'<span class="tm">{first:%H:%M:%S}</span></div>')
+                         f'<span class="tm">{t12(first)}</span></div>')
         else:
             cells.append(f'<div class="cd-stage">{icon(TACTIC_ICON.get(s, ""), "ic")}'
                          f'<span class="nm">{e(s)}</span><span class="tm">not observed</span></div>')
@@ -291,7 +334,7 @@ def attack_story(findings, max_entities: int = 4) -> str:
             ents.append(tag(KIND_ICON.get(k.split(":")[0], ""), str(v)[:60]))
         rows.append(
             f'<div class="cd-ev"><span class="dot" style="background:{SEVERITY_COLORS[f.severity]}"></span>'
-            f'<div class="box"><div class="hd"><span class="tm">{f.ts_start:%H:%M:%S}</span>'
+            f'<div class="box"><div class="hd"><span class="tm">{t12(f.ts_start)}</span>'
             f'<span>{icon(TACTIC_ICON.get(f.tactic, ""))}{e(f.tactic)}</span><span>·</span>'
             f'<span><code>{e(f.technique_id)}</code> {e(f.technique)}</span>{sev_badge(f.severity)}'
             f'<span>conf {f.confidence:.0%}</span><span>· {e(f.agent)} · {e(f.id)}</span></div>'
@@ -313,7 +356,7 @@ def attack_matrix(findings, primary_ids: set[str]) -> str:
         for (tid, tname), fs in sorted(techs.items(), key=lambda kv: -max(SEVERITY_RANK[f.severity] for f in kv[1])):
             sev = max((f.severity for f in fs), key=SEVERITY_RANK.get)
             in_inc = any(f.id in primary_ids for f in fs)
-            tip = "&#10;".join(e(f"{f.id} {f.ts_start:%H:%M:%S} {f.title}") for f in fs[:8])
+            tip = "&#10;".join(e(f"{f.id} {t12(f.ts_start)} {f.title}") for f in fs[:8])
             tiles.append(f'<div class="cd-tile{"" if in_inc else " sep"}" title="{tip}" '
                          f'style="background:{SEVERITY_COLORS[sev]};color:{SEV_TEXT[sev]}">'
                          f'<b>{e(tid)}</b>{e(tname)} · ×{len(fs)}</div>')
@@ -408,9 +451,9 @@ def _base(chart: alt.Chart) -> alt.Chart:
 def volume_chart(minute_hist: dict, band: tuple | None = None, height: int = 230) -> alt.Chart:
     df = pd.DataFrame([{"time": pd.Timestamp(int(k) * 60, unit="s"), "events": v} for k, v in minute_hist.items()])
     area = alt.Chart(df).mark_area(color=BURGUNDY, opacity=0.18, line={"color": BURGUNDY, "strokeWidth": 1.5}).encode(
-        x=alt.X("time:T", title=None, axis=alt.Axis(format="%m-%d %H:%M")),
+        x=alt.X("time:T", title=None, axis=alt.Axis(format="%b %d, %-I:%M %p", labelOverlap=True)),
         y=alt.Y("events:Q", title="events / minute"),
-        tooltip=[alt.Tooltip("time:T", format="%Y-%m-%d %H:%M", title="minute (UTC)"),
+        tooltip=[alt.Tooltip("time:T", format="%Y-%m-%d %-I:%M %p", title="minute (UTC)"),
                  alt.Tooltip("events:Q", format=",")])
     layers = [area]
     if band:
@@ -418,8 +461,8 @@ def volume_chart(minute_hist: dict, band: tuple | None = None, height: int = 230
                             "label": "reconstructed incident"}])
         layers.insert(0, alt.Chart(bd).mark_rect(color=ROSE, opacity=0.22).encode(
             x="start:T", x2="end:T", tooltip=[alt.Tooltip("label:N", title=""),
-                                              alt.Tooltip("start:T", format="%H:%M:%S"),
-                                              alt.Tooltip("end:T", format="%H:%M:%S")]))
+                                              alt.Tooltip("start:T", format="%-I:%M:%S %p"),
+                                              alt.Tooltip("end:T", format="%-I:%M:%S %p")]))
         layers.append(alt.Chart(bd).mark_text(align="right", dx=-6, color=BURGUNDY, fontWeight=600,
                                               fontSize=11).encode(x="start:T", y=alt.value(12), text="label:N"))
     return _base(alt.layer(*layers).properties(height=height).interactive(bind_y=False))
@@ -440,7 +483,7 @@ def incident_scores_chart(scores: list[dict], top: int = 10) -> alt.Chart:
     df = pd.DataFrame(scores[:top]).reset_index(drop=True)
     df["rank"] = [f"#{i + 1}" for i in range(len(df))]
     df["kind"] = ["reconstructed incident"] + ["separate activity"] * (len(df) - 1)
-    df["span"] = df["start"].astype(str).str[11:19] + "–" + df["end"].astype(str).str[11:19]
+    df["span"] = [f"{t12(a)} – {t12(b)}" for a, b in zip(df["start"], df["end"])]
     base = alt.Chart(df).encode(
         y=alt.Y("rank:N", sort=list(df["rank"]), title=None),
         x=alt.X("score:Q", title="chain-composition score"))
@@ -490,7 +533,7 @@ def timeline_chart(findings, primary_ids: set[str], stage_order: list[str]) -> a
     base = alt.Chart(tl).encode(y=alt.Y("stage:N", sort=stage_order, title=None, axis=alt.Axis(labelLimit=200)))
     spans = base.mark_rule(strokeWidth=3, color=PINK, strokeCap="round").encode(x="time:T", x2="end:T")
     dots = base.mark_point(filled=True, stroke="white", strokeWidth=2).encode(
-        x=alt.X("time:T", title="UTC", axis=alt.Axis(format="%m-%d %H:%M")),
+        x=alt.X("time:T", title="UTC", axis=alt.Axis(format="%b %d, %-I:%M %p", labelOverlap=True)),
         size=alt.Size("confidence:Q", scale=alt.Scale(range=[90, 420]), legend=None),
         color=alt.Color("severity:N", scale=alt.Scale(domain=SEV_ORDER, range=[SEVERITY_COLORS[s] for s in SEV_ORDER]),
                         legend=alt.Legend(title="severity (click to filter)")),
@@ -498,7 +541,7 @@ def timeline_chart(findings, primary_ids: set[str], stage_order: list[str]) -> a
                         legend=alt.Legend(title=None)),
         opacity=alt.condition(sel, alt.value(1), alt.value(0.15)),
         tooltip=["finding", "technique", "stage", "severity", "confidence", "entities", "evidence",
-                 alt.Tooltip("time:T", format="%Y-%m-%d %H:%M:%S"), alt.Tooltip("end:T", format="%H:%M:%S")])
+                 alt.Tooltip("time:T", format="%Y-%m-%d %-I:%M:%S %p"), alt.Tooltip("end:T", format="%-I:%M:%S %p")])
     return _base((spans + dots.add_params(sel)).properties(height=alt.Step(46)).interactive(bind_y=False)), tl
 
 
@@ -519,7 +562,7 @@ def process_lanes(store, findings, pad_min: int = 8) -> alt.Chart | None:
         s = ts_of(p["first_ts"]) if p and p["first_ts"] else lo
         t = ts_of(p["last_ts"]) if p and p["last_ts"] else hi
         lanes.append({"process": label, "start": max(s, lo).tz_convert(None), "end": min(t, hi).tz_convert(None),
-                      "seen": f"{s:%Y-%m-%d %H:%M:%S} → {t:%H:%M:%S}", "events": p["n_events"] if p else None,
+                      "seen": f"{dt12(s)} → {t12(t)}", "events": p["n_events"] if p else None,
                       "before": "yes" if s < lo else "no"})
     for f in findings:
         for k, v in f.labels.items():
@@ -530,7 +573,7 @@ def process_lanes(store, findings, pad_min: int = 8) -> alt.Chart | None:
     L, M = pd.DataFrame(lanes), pd.DataFrame(marks)
     y = alt.Y("process:N", sort=order, title=None, axis=alt.Axis(labelLimit=260))
     bars = alt.Chart(L).mark_bar(color=PINK, cornerRadius=5, height=14).encode(
-        y=y, x=alt.X("start:T", title="UTC", axis=alt.Axis(format="%H:%M"), scale=alt.Scale(domain=[
+        y=y, x=alt.X("start:T", title="UTC", axis=alt.Axis(format="%-I:%M %p", labelOverlap=True), scale=alt.Scale(domain=[
             lo.tz_convert(None), hi.tz_convert(None)])), x2="end:T",
         tooltip=["process", alt.Tooltip("seen:N", title="lifetime in trace"),
                  alt.Tooltip("events:Q", format=",", title="events"),
@@ -539,7 +582,7 @@ def process_lanes(store, findings, pad_min: int = 8) -> alt.Chart | None:
         y=y, x="time:T",
         color=alt.Color("severity:N", scale=alt.Scale(domain=SEV_ORDER, range=[SEVERITY_COLORS[s] for s in SEV_ORDER]),
                         legend=alt.Legend(title="finding severity", symbolType="diamond")),
-        tooltip=["process", "finding", "technique", "severity", alt.Tooltip("time:T", format="%H:%M:%S")])
+        tooltip=["process", "finding", "technique", "severity", alt.Tooltip("time:T", format="%-I:%M:%S %p")])
     return _base((bars + pts).properties(height=alt.Step(36), title="Process activity lanes (incident ± "
                                          f"{pad_min} min) — bar = process alive, diamond = finding").interactive(bind_y=False))
 

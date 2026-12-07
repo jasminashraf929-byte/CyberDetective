@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..models import Finding, ts_of
+from ..models import Finding, dt12, ts_of
 from .base import Agent
 from .context import Context
 
@@ -42,7 +42,7 @@ class IntelAgent(Agent):
                     continue
                 pos = (p["first"] - (store.meta().get("first_ts") or 0)) / span
                 f.intel.append(
-                    f"{ip}: {ctx.locality(ip)}; first seen {ts_of(p['first']):%Y-%m-%d %H:%M:%S} UTC "
+                    f"{ip}: {ctx.locality(ip)}; first seen {dt12(ts_of(p['first']))} UTC "
                     f"({pos:.0%} into the trace); {len(p['procs'])} process(es), {p['n']} connection(s), "
                     f"direction {'/'.join(sorted(p['dirs']))}, ports {sorted(x for x in p['ports'] if x is not None)[:5]}")
                 enriched += 1

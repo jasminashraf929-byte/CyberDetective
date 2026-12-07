@@ -19,7 +19,7 @@ from cyberdetective.cdm.parse import open_or_build
 from cyberdetective.cdm.store import ProvenanceStore
 from cyberdetective.evaluate import evaluate, load_truth, truth_files
 from cyberdetective.llm import make_llm
-from cyberdetective.models import ts_of
+from cyberdetective.models import dt12, t12, ts_of
 from cyberdetective.orchestrator import Orchestrator
 from cyberdetective.viz import BURGUNDY, INK, SEVERITY_COLORS
 
@@ -33,7 +33,8 @@ KIND_STYLE = {  # provenance graph node styling (colour, vis.js shape)
 STEPS = ["Upload logs", "Start investigation", "Specialist agents", "Correlate", "Reconstruct attack",
          "Verify", "Forensic report"]
 
-st.set_page_config(page_title="CyberDetective", page_icon=":material/policy:", layout="wide")
+st.set_page_config(page_title="CyberDetective", page_icon=":material/policy:", layout="wide",
+                   initial_sidebar_state=340)
 st.html(viz.CSS)
 
 
@@ -68,7 +69,7 @@ def parse_window(enabled: bool, start: str, end: str):
 
 
 def fmt_ns(ns) -> str:
-    return f"{ts_of(ns):%Y-%m-%d %H:%M:%S}" if ns else "—"
+    return dt12(ts_of(ns)) if ns else "—"
 
 
 def chart(c):
@@ -77,50 +78,71 @@ def chart(c):
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
-    st.header("1 · Evidence logs")
-    st.caption("Kernel audit/provenance logs from the investigated host (CADETS CDM18 JSON lines). "
-               "No starting point is needed: the agents decide what is suspicious.")
-    mode = st.radio("How to provide the logs", ["Upload log file(s)", "Path on this computer"],
-                    help="Upload works for any size the browser can send; Streamlit keeps an upload in RAM "
-                         "while it transfers, so for multi-GB logs upload the .gz or use the path option.")
-    paths: list[str] = []
-    if mode.startswith("Upload"):
-        ups = st.file_uploader("Log files (.json, .json.N, .gz, .tar.gz)", accept_multiple_files=True)
-        st.caption("Tip: a gzip-compressed log (.gz) is many times smaller to upload and is read directly.")
-        if ups:
-            paths = save_uploads(ups)
-    else:
-        p = st.text_input("Path to a log file or a folder of logs",
-                          placeholder=r"C:\logs\ta1-cadets-e3-official.json.2   or   ~/logs/cadets/")
-        if p.strip():
-            paths = [p.strip()]
-    use_window = st.checkbox("Restrict to a time window (optional)", value=False,
-                             help="Default: the whole log. Times are UTC.")
-    w_start = st.text_input("Window start (UTC)", "2018-04-06 00:00:00", disabled=not use_window)
-    w_end = st.text_input("Window end (UTC)", "2018-04-07 00:00:00", disabled=not use_window)
-    force = st.checkbox("Re-parse even if cached", value=False)
+    st.html(viz.brand("CyberDetective", "Provenance forensics workbench"))
 
-    st.header("2 · Reasoning engine")
-    backend = st.selectbox("LLM backend", ["Ollama (local)", "OpenAI-compatible endpoint", "None — rule-based only"])
-    llm_cfg: dict = {"backend": "none"}
-    if backend.startswith("Ollama"):
-        llm_cfg = {"backend": "ollama", "host": st.text_input("Ollama host", "http://localhost:11434"),
-                   "model": st.text_input("Model", "qwen2.5:7b", help="Any pulled model; 7B+ recommended")}
-    elif backend.startswith("OpenAI"):
-        llm_cfg = {"backend": "openai", "base_url": st.text_input("Base URL", "https://api.openai.com/v1"),
-                   "api_key": st.text_input("API key", type="password"),
-                   "model": st.text_input("Model", "gpt-4o-mini")}
-    if llm_cfg["backend"] != "none" and st.button("Test connection"):
-        ok, msg = make_llm(llm_cfg).available()
-        (st.success if ok else st.warning)(msg + ("" if ok else " — the rule-based fallback will be used."))
+    with st.container(border=True):
+        st.html(viz.side_head("upload", "Evidence logs", "Kernel provenance logs from the host"))
+        mode = st.segmented_control(
+            "Log source", ["upload", "path"], default="upload", key="src_mode", width="stretch",
+            format_func={"upload": ":material/upload_file: Upload", "path": ":material/folder_open: Local path"}.get,
+            label_visibility="collapsed") or "upload"
+        paths: list[str] = []
+        if mode == "upload":
+            ups = st.file_uploader("Log files", accept_multiple_files=True, label_visibility="collapsed",
+                                   help="Streamlit keeps an upload in RAM while it transfers: for multi-GB logs "
+                                        "upload the .gz or use a local path.")
+            st.caption(".json · .json.N · .gz · .tar.gz. A gzip log is many times smaller to upload.")
+            if ups:
+                paths = save_uploads(ups)
+        else:
+            p = st.text_input("Path to a log file or a folder of logs", label_visibility="collapsed",
+                              placeholder=r"C:\logs\cadets.json.2  or  ~/logs/cadets/")
+            st.caption("A log file, a .gz / .tar.gz, or a folder of logs on this computer.")
+            if p.strip():
+                paths = [p.strip()]
 
-    with st.expander("3 · Investigation settings"):
+    with st.container(border=True):
+        st.html(viz.side_head("clock", "Scope", "Whole log by default · times in UTC"))
+        use_window = st.toggle("Limit to a time window", value=False)
+        w_start, w_end = "2018-04-06 12:00 AM", "2018-04-07 12:00 AM"
+        if use_window:
+            w_start = st.text_input("From (UTC)", w_start, help="e.g. 2018-04-06 3:00 PM")
+            w_end = st.text_input("To (UTC)", w_end)
+        force = st.toggle("Re-read logs even if indexed", value=False)
+
+    with st.container(border=True):
+        st.html(viz.side_head("zap", "Reasoning engine", "Writes hypotheses; the critic checks them"))
+        backend = st.segmented_control(
+            "Engine", ["ollama", "openai", "none"], default="ollama", key="engine", width="stretch",
+            format_func={"ollama": "Ollama", "openai": "OpenAI", "none": "Rules"}.get,
+            label_visibility="collapsed") or "ollama"
+        llm_cfg: dict = {"backend": "none"}
+        if backend == "ollama":
+            llm_cfg = {"backend": "ollama", "host": st.text_input("Ollama host", "http://localhost:11434"),
+                       "model": st.text_input("Model", "qwen2.5:7b", help="Any pulled model; 7B+ recommended")}
+        elif backend == "openai":
+            llm_cfg = {"backend": "openai", "base_url": st.text_input("Base URL", "https://api.openai.com/v1"),
+                       "api_key": st.text_input("API key", type="password"),
+                       "model": st.text_input("Model", "gpt-4o-mini")}
+        else:
+            st.caption("Hypotheses come from the built-in rule templates; no model is called.")
+        if llm_cfg["backend"] != "none" and st.button("Test connection", icon=":material/wifi_tethering:",
+                                                      width="stretch"):
+            ok, msg = make_llm(llm_cfg).available()
+            (st.success if ok else st.warning)(msg + ("" if ok else " — the rule-based fallback will be used."))
+
+    with st.expander("Advanced settings", icon=":material/tune:"):
         window = st.select_slider("Correlation time window", ["30min", "1h", "2h", "4h", "8h"], value="2h")
         hops = st.slider("Provenance hop limit", 1, 5, 3)
         max_degree = st.slider("High-degree pruning threshold", 10, 80, 25,
                                help="Nodes with more neighbours (init, shared libraries…) are not traversed.")
         feed = st.text_input("Optional threat-intel feed (JSON path)", "",
                              help='{"indicators":[{"type":"ip|path|name","value":"…","description":"…"}]}')
+
+    st.html(viz.pills([
+        ("file", f"{len(paths)} log{'s' if len(paths) != 1 else ''} selected" if paths else "No logs yet", bool(paths)),
+        ("zap", {"ollama": "Ollama LLM", "openai": "OpenAI-compatible LLM", "none": "Rule engine"}[backend], False),
+        ("clock", "UTC · 12-hour", False)]))
 
 # ------------------------------------------------------------------ header
 result = st.session_state.get("result")
@@ -130,7 +152,8 @@ st.html(viz.hero(
     "Agentic forensic investigation of Linux/FreeBSD kernel provenance logs (DARPA Transparent Computing CADETS, "
     "CDM18). Upload the host's logs: the agents decide what is suspicious, reconstruct the attack in order and back "
     "every claim with the original records.",
-    ["Multi-agent", "Provenance graph", "MITRE ATT&CK", "LLM + critic", "No IoCs or starting point supplied"]))
+    ["Multi-agent", "Provenance graph", "MITRE ATT&CK", "LLM + critic", "No IoCs or starting point supplied"],
+    eyebrow="Forensic investigation workbench"))
 st.html(viz.stepper(STEPS, 7 if result else 1 if store_path else 0))
 
 c1, _ = st.columns([1, 3])
@@ -188,8 +211,8 @@ if not store:
 
 meta = store.meta()
 T = st.tabs([":material/travel_explore: Investigation", ":material/monitoring: Log overview",
-             ":material/timeline: Timeline", ":material/grid_view: ATT&CK matrix", ":material/hub: Provenance graph",
-             ":material/fact_check: Findings & evidence", ":material/balance: Hypotheses",
+             ":material/timeline: Timeline", ":material/grid_view: ATT&CK", ":material/hub: Graph",
+             ":material/fact_check: Evidence", ":material/balance: Hypotheses",
              ":material/rule: Evaluation", ":material/description: Report"])
 corr = result["correlation"] if result else None
 primary = corr["primary"] if corr else []
@@ -206,7 +229,7 @@ with T[1]:
         ("link", "Network flows", f"{cnt['netflows']:,}", "NetFlowObjects"),
         ("target", "Key events kept", f"{cnt['key_events']:,}", "full raw record"),
         ("share", "Reduced edges", f"{cnt['aggregated_edges']:,}", "process × object × type"),
-        ("calendar", "Trace span", f"{span_h:.1f} h", f"{fmt_ns(meta['first_ts'])[5:16]} → {fmt_ns(meta['last_ts'])[5:16]}"),
+        ("calendar", "Trace span", f"{span_h:.1f} h", f"{ts_of(meta['first_ts']):%b %d} {t12(ts_of(meta['first_ts']), False)} → {ts_of(meta['last_ts']):%b %d} {t12(ts_of(meta['last_ts']), False)}"),
     ]))
     st.caption(("Loaded from cache" if st.session_state.get("from_cache") else "Parsed")
                + f" · {', '.join(Path(s).name for s in meta.get('sources', []))} · indexing time "
@@ -259,11 +282,11 @@ with T[0]:
     else:
         a = corr["assets"]
         dur = (inc_span[1] - inc_span[0]).total_seconds() / 60
-        st.html(viz.verdict_card(top, f"{inc_span[0]:%Y-%m-%d %H:%M:%S} → {inc_span[1]:%H:%M:%S} UTC"))
+        st.html(viz.verdict_card(top, f"{dt12(inc_span[0])} → {t12(inc_span[1])} UTC"))
         st.html(viz.kpis([
             ("search", "Findings", len(primary), f"of {len(result['findings'])} raised by the agents"),
             ("layers", "Attack stages", len(corr["sequence"]), "ATT&CK tactics"),
-            ("clock", "Duration", f"{dur:.0f} min", f"{inc_span[0]:%H:%M} → {inc_span[1]:%H:%M} UTC"),
+            ("clock", "Duration", f"{dur:.0f} min", f"{t12(inc_span[0], False)} → {t12(inc_span[1], False)} UTC"),
             ("process", "Processes", len(a["processes"]), "involved"),
             ("file", "Files", len(a["files"]), "written / executed / deleted"),
             ("globe", "External peers", len(a["external_ips"]), "remote addresses"),
@@ -273,7 +296,7 @@ with T[0]:
         if corr.get("root_cause"):
             r0 = corr["root_cause"][0]
             st.html(f'<div class="cd-card"><h4>{viz.icon("log-in")}Entry point (backward provenance tracking)</h4>'
-                    f'{viz.tag("globe", str(r0["label"]))} → {viz.tag("process", str(r0["into"]))} at <b>{viz.e(str(r0["ts"])[:19])} UTC</b> '
+                    f'{viz.tag("globe", str(r0["label"]))} → {viz.tag("process", str(r0["into"]))} at <b>{viz.e(dt12(r0["ts"]))} UTC</b> '
                     f'({viz.e(str(r0["type"]))})</div>')
         for g in result.get("gaps", []):
             st.warning("Visibility gap — " + g["text"], icon=":material/visibility_off:")
@@ -294,7 +317,7 @@ with T[0]:
         if not inc.empty:
             inc.insert(0, "rank", range(1, len(inc) + 1))
             for col in ("start", "end"):
-                inc[col] = inc[col].astype(str).str[:19]
+                inc[col] = inc[col].map(dt12)
             inc["finding_ids"] = inc["finding_ids"].map(lambda x: ", ".join(x[:8]) + (" …" if len(x) > 8 else ""))
             st.dataframe(inc[["rank", "score", "findings", "tactics", "agents", "chain_links", "network_entry",
                               "dropped_and_run", "outbound_c2", "start", "end", "finding_ids"]],
@@ -362,14 +385,14 @@ with T[4]:
                          size=24 if fids else 13, borderWidth=3 if fids else 1,
                          font={"size": 22 if fids else 16, "color": INK})
         for a_, b_, d in g.edges(data=True):
-            ts = f"{ts_of(d['ts']):%H:%M:%S}" if d.get("ts") else ""
+            ts = t12(ts_of(d["ts"])) if d.get("ts") else ""
             net.add_edge(a_, b_, label=d.get("type", ""), title=f"{d.get('type')} {ts} ×{d.get('count', 1)}\n"
                          f"event {d.get('uuid') or '—'}", color="#B84A6C", arrows="to", font={"size": 9})
         net.barnes_hut(gravity=-2500, central_gravity=0.4, spring_length=90)
     else:
         st.html(viz.legend([(SEVERITY_COLORS[s], "square", s) for s in viz.SEV_ORDER]))
         for f in primary:
-            net.add_node(f.id, label=f"{f.ts_start:%H:%M:%S}\n{f.id} {f.technique_id}\n{f.tactic}",
+            net.add_node(f.id, label=f"{t12(f.ts_start)}\n{f.id} {f.technique_id}\n{f.tactic}",
                          title=f"{f.title}\n{f.tactic} · {f.severity} · conf {f.confidence}",
                          color=SEVERITY_COLORS[f.severity], shape="box",
                          font={"color": viz.SEV_TEXT[f.severity], "size": 16}, margin=10)
@@ -394,7 +417,7 @@ with T[5]:
     others = [f for c in corr["others"] for f in c]
     fs = primary if scope.startswith("Recon") else others if scope.startswith("Sep") else result["findings"]
     if fs:
-        st.dataframe(pd.DataFrame([{"id": f.id, "time": f.ts_start.strftime("%Y-%m-%d %H:%M:%S"), "agent": f.agent,
+        st.dataframe(pd.DataFrame([{"id": f.id, "time": dt12(f.ts_start), "agent": f.agent,
                                     "tactic": f.tactic, "technique": f.technique_id, "severity": f.severity,
                                     "confidence": f.confidence, "title": f.title, "evidence": len(f.evidence_ids)}
                                    for f in fs]), hide_index=True, width="stretch",
@@ -409,8 +432,8 @@ with T[5]:
                 f'{viz.e(f.tactic)}</span>·<code>{viz.e(f.technique_id)}</code> {viz.e(f.technique)} · {viz.e(f.agent)} · '
                 f'rule <code>{viz.e(f.rule)}</code> · confidence <b>{f.confidence:.0%}</b></div>'
                 f'<h3 style="margin:6px 0">{viz.e(f.id)} · {viz.e(f.title)}</h3>'
-                f'<div style="color:{viz.MUTED};font-size:.82rem;margin-bottom:6px">{f.ts_start:%Y-%m-%d %H:%M:%S} → '
-                f'{f.ts_end:%H:%M:%S} UTC · {len(f.evidence_ids)} supporting event(s)</div>'
+                f'<div style="color:{viz.MUTED};font-size:.82rem;margin-bottom:6px">{dt12(f.ts_start)} → '
+                f'{t12(f.ts_end)} UTC · {len(f.evidence_ids)} supporting event(s)</div>'
                 f'<div style="margin-bottom:8px">{viz.e(f.description)}</div>{ents}</div>')
         with st.expander("Rule metrics"):
             st.json(f.metrics)
@@ -426,7 +449,7 @@ with T[5]:
                 continue
             agg = rec.get("aggregate")
             label = f"{rec['type'].replace('EVENT_', '')} · {fmt_ns(rec['ts'])} · event {x}" + (
-                f" · representative of {agg['count']} events ({fmt_ns(agg['first_ts'])[11:]}–{fmt_ns(agg['last_ts'])[11:]})"
+                f" · representative of {agg['count']} events ({t12(ts_of(agg['first_ts']))} – {t12(ts_of(agg['last_ts']))})"
                 if agg else "")
             with st.expander(label):
                 try:
@@ -500,8 +523,8 @@ with T[7]:
                 st.caption(f"Techniques matched {', '.join(tq['matched'])} · missed {', '.join(tq['missed']) or '—'} · "
                            f"extra {', '.join(tq['extra']) or '—'}. {tq['note']}")
             if isinstance(w, dict):
-                st.caption(f"Official window {w['official']}; reconstructed {w['incident_start'][:19]} → "
-                           f"{w['incident_end'][:19]}; separate-activity findings inside the window: "
+                st.caption(f"Official window {w['official']}; reconstructed {dt12(w['incident_start'])} → "
+                           f"{dt12(w['incident_end'])}; separate-activity findings inside the window: "
                            f"{w['other_clusters_inside_window']}")
             st.caption("Predicted sequence: " + " → ".join(ev["predicted_sequence"]) + "  \nGround-truth sequence: "
                        + " → ".join(ev["truth_sequence"]))

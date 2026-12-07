@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from .models import dt12, t12
+
 GT_DIR = Path(__file__).resolve().parent.parent / "ground_truth"
 
 
@@ -145,7 +147,7 @@ def evaluate(result: dict, truth: dict | None = None, store=None) -> dict:
     if w and primary:
         lo, hi = pd.Timestamp(w["start"]), pd.Timestamp(w["end"])
         inside = [f for f in primary if lo <= f.ts_start <= hi]
-        out["window"] = {"official": f"{lo:%Y-%m-%d %H:%M} – {hi:%H:%M} UTC",
+        out["window"] = {"official": f"{dt12(lo, False)} – {t12(hi, False)} UTC",
                          "fraction_of_findings_inside": round(len(inside) / len(primary), 3),
                          "incident_start": str(min(f.ts_start for f in primary)),
                          "incident_end": str(max(f.ts_end for f in primary)),

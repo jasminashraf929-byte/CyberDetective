@@ -10,7 +10,7 @@ import ipaddress
 import json
 import re
 
-from ..models import SEVERITY_RANK, STAGE_RANK, Finding
+from ..models import SEVERITY_RANK, STAGE_RANK, Finding, dt12, t12
 
 HYP_SYSTEM = """You are the Hypothesis agent in CyberDetective, a digital-forensics system that
 reconstructs intrusions on a Linux/FreeBSD host from kernel provenance (DARPA CDM audit records:
@@ -87,7 +87,7 @@ class HypothesisAgent:
         entry_procs = ", ".join(entry.process_labels()[:1]) or "an unidentified process"
         ext = corr["assets"].get("external_ips", [])
         files = corr["assets"].get("files", [])
-        steps = "; ".join(f"{f.ts_start:%H:%M:%S} {f.title}" for f in primary[:8])
+        steps = "; ".join(f"{t12(f.ts_start)} {f.title}" for f in primary[:8])
         hyps = [{
             "title": ("Multi-stage intrusion: " if n >= 3 else "Isolated malicious activity: ") + " → ".join(seq[:6]),
             "narrative": (f"An external actor reached {entry_procs} over the network and turned it against the host. "
@@ -227,7 +227,7 @@ class CriticAgent:
         # visibility gaps (trace truncation, missing principal records, …) and anti-forensics
         for g in corr.get("gaps", []):
             if g.get("kind") == "abrupt_end":
-                flags.append("Evidence ends abruptly (" + g["ts"][:19] + " UTC): later stages may be missing — "
+                flags.append("Evidence ends abruptly (" + dt12(g["ts"]) + " UTC): later stages may be missing — "
                              "treat absence of evidence carefully")
         if any(f.technique_id.startswith("T1070") for f in primary):
             flags.append("Indicator removal observed — deleted artefacts may hide further activity")
