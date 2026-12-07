@@ -119,7 +119,7 @@ against the page background. All visual components live in `cyberdetective/viz.p
 
 ### Quick test
 
-`samples/cadets_e3_0406_1445-1609.json.gz` (11 MB) is a real slice of `.json.2` covering the attack window. Upload it and press **Start investigation**; `samples/README.md` lists the output you should get (incident 3:20:12 PM → 4:08:46 PM UTC, 11 findings, Supported 86%), and `tests/test_sample_expected.py` checks it. `scripts/make_sample.py` cuts such a slice from any CADETS file by time.
+`samples/cadets_e3_0406_1445-1609.json.gz` (11 MB) is a real slice of `.json.2` covering the attack window. Upload it and press **Start investigation**; `samples/README.md` lists the output you should get (incident 3:20:12 PM → 4:08:46 PM UTC, 11 findings, Supported 90%), and `tests/test_sample_expected.py` checks it. `scripts/make_sample.py` cuts such a slice from any CADETS file by time.
 
 ### Headless
 
@@ -193,7 +193,10 @@ then choose Ollama with host `http://localhost:11435` in the sidebar. The fake m
   activity in the same window (downloads, admin commands) produces lower-ranked candidate incidents, reported
   separately.
 * Rule-based hypotheses are templated; an LLM gives richer narratives but every LLM statement is checked by the
-  critic and an unverifiable claim lowers its confidence.
+  critic and an unverifiable claim lowers its confidence. A hypothesis is scored on the evidence alone,
+  discounted 5 points per blind spot in the trace (abrupt end, silent periods, deleted artefacts; at most 15).
+  The confidence a generator states for itself is shown but not counted, so the rules engine and an LLM get
+  the same score for the same evidence.
 
 ## Layout
 

@@ -148,8 +148,9 @@ def build_report(result: dict, llm=None) -> str:
     L += ["## 5. Competing hypotheses (verified by the Critic agent)", ""]
     for i, h in enumerate(hyps, 1):
         L += [f"### H{i}. {h['title']}",
-              f"**Verdict: {h['verdict']}** — final confidence {h['final_confidence']:.0%} (stated {h['stated_confidence']:.0%}, "
-              f"evidence score {h['evidence_score']:.0%}; source: {h.get('source')})", "", h.get("narrative", ""), "",
+              f"**Verdict: {h['verdict']}** — final confidence {h['final_confidence']:.0%} (evidence score "
+              f"{h['evidence_score']:.0%}, visibility {h['metrics'].get('visibility', 1):.0%}; stated by the generator "
+              f"{h['stated_confidence']:.0%}, not counted; source: {h.get('source')})", "", h.get("narrative", ""), "",
               f"- Attack path: {' → '.join(h['attack_path']) or '—'}",
               f"- Checks: stage coverage {h['metrics']['stage_coverage']:.0%}, explains high/critical "
               f"{h['metrics']['explains_serious']:.0%}, independent agents {h['metrics']['independent_agents']}, temporal "

@@ -474,7 +474,9 @@ with T[5]:
 with T[6]:
     st.caption("The Hypothesis agent proposes competing explanations from findings only (never raw records). The "
                "Critic verifies every cited finding ID and every named IP/path against the evidence store, checks "
-               "stage coverage and temporal order, and applies an ACH-style inconsistency penalty.")
+               "stage coverage and temporal order, and applies an ACH-style inconsistency penalty. The final score "
+               "comes from the evidence alone, discounted for blind spots in the trace; the confidence a generator "
+               "states for itself is shown but not counted.")
     if result["hypotheses"]:
         chart(viz.hypotheses_chart(result["hypotheses"]))
     for i, h in enumerate(result["hypotheses"]):

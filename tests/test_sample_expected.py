@@ -41,7 +41,7 @@ def test_reconstructed_incident(run):
 def test_hypotheses(run):
     _, r = run
     verdicts = [(h["verdict"], round(h["final_confidence"], 2)) for h in r["hypotheses"]]
-    assert verdicts[0] == ("Supported", 0.86)
+    assert verdicts[0] == ("Supported", 0.90)
     assert [v for v, _ in verdicts] == ["Supported", "Plausible", "Weak"]
 
 
@@ -74,3 +74,15 @@ def test_critic_rejects_benign_label_on_malicious_evidence(run):
     full = critic.verify({"title": "Multi-stage intrusion", "narrative": "", "attack_path": ids,
                           "supporting_findings": ids, "stages": seq, "confidence": 0.8}, corr)
     assert full["verdict"] == "Supported"
+
+
+def test_stated_confidence_does_not_change_the_score(run):
+    """Same evidence, same score: a generator cannot raise its result by claiming to be sure."""
+    from cyberdetective.agents.reasoning import CriticAgent
+    _, r = run
+    corr = r["correlation"]
+    ids = [f.id for f in corr["primary"]]
+    scores = {c: CriticAgent().verify({"title": "Multi-stage intrusion", "narrative": "", "attack_path": ids,
+                                       "supporting_findings": ids, "stages": corr["sequence"], "confidence": c},
+                                      corr)["final_confidence"] for c in (0.2, 0.66, 0.99)}
+    assert len(set(scores.values())) == 1, scores

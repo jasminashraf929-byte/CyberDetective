@@ -303,12 +303,24 @@ class CriticAgent:
                              - 0.2 * (len(invalid) / max(1, len(cited))))
         if not h["supporting_findings"]:
             evidence_score = 0.0
+        # The score rests on the evidence alone. A generator's self-reported confidence is shown but never
+        # counted: otherwise a model could raise its own score just by claiming to be sure.
         stated = float(h.get("confidence", 0.5) or 0.5)
-        final = round((0.4 * stated + 0.6 * evidence_score) * (1 - inconsistency), 2)
+        # Blind spots in the trace limit how certain any reading of it can be: what is not visible could
+        # change the picture. Each distinct kind costs 5 points, at most 15.
+        gap_kinds = {g.get("kind") for g in corr.get("gaps", [])}
+        blind = [k for k, hit in (("trace ends abruptly", "abrupt_end" in gap_kinds),
+                                  ("silent periods in the trace", "silence" in gap_kinds),
+                                  ("artefacts were deleted", any(f.technique_id.startswith("T1070") for f in primary)))
+                 if hit]
+        visibility = 1 - min(0.15, 0.05 * len(blind))
+        final = round(evidence_score * (1 - inconsistency) * visibility, 2)
         if invalid or unknown:  # fabricated evidence is a credibility hit, not a rounding error
             final = round(max(0.0, final - min(0.3, 0.1 * (len(invalid) + len(unknown)))), 2)
         if decisive or conflicting:  # its own cited evidence contradicts what it claims happened
             final = min(final, 0.3)
+        if stated - final >= 0.25:
+            flags.append(f"Overstates its confidence: claims {stated:.0%}, the evidence supports {final:.0%}")
         verdict = ("Contradicted" if decisive or conflicting else "Supported" if final >= 0.65
                    else "Plausible" if final >= 0.4 else "Weak")
         h.update({
@@ -317,7 +329,8 @@ class CriticAgent:
             "metrics": {"stage_coverage": round(coverage, 2), "explains_serious": round(explain_ratio, 2),
                         "independent_agents": len(agents), "temporal_consistency": round(temporal_ok, 2),
                         "scope": scope, "scope_conflicts": len(conflicting),
-                        "inconsistency": round(inconsistency, 2),
+                        "inconsistency": round(inconsistency, 2), "visibility": round(visibility, 2),
+                        "blind_spots": blind,
                         "invalid_citations": len(invalid), "unknown_entities": len(unknown)},
         })
         return h

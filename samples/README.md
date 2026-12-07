@@ -36,7 +36,7 @@ the agents run, so they can differ from the full-file run; the content does not.
 | What | Expected |
 |---|---|
 | Top hypothesis | **Multi-stage intrusion: Initial Access → Command and Control → Execution → Privilege Escalation → Defense Evasion → Discovery** |
-| Verdict | **Supported, 86%** |
+| Verdict | **Supported, 90%** |
 | Findings | **19** raised by 4 agents, **11** in the reconstructed incident |
 | Candidate incidents | **7** (incident score 77.25, runner-up 14.6) |
 | Incident span | **2018-04-06 3:20:12 PM → 4:08:46 PM UTC** (49 min) |
@@ -74,9 +74,9 @@ the agents run, so they can differ from the full-file run; the content does not.
 
 | Hypothesis | Verdict |
 |---|---|
-| H1 Multi-stage intrusion … | Supported, 86% |
-| H2 Failed or contained exploitation attempt | Plausible (leaves 3 high/critical findings unexplained) |
-| H3 Legitimate administration or software update | Weak (explains none of the high/critical findings) |
+| H1 Multi-stage intrusion … | Supported, 90% |
+| H2 Failed or contained exploitation attempt | Plausible, 52% (leaves 3 high/critical findings unexplained) |
+| H3 Legitimate administration or software update | Weak, 25% (explains none of the high/critical findings) |
 
 ### Evaluation tab (press **Evaluate**)
 

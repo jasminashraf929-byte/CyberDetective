@@ -793,10 +793,10 @@ def hypotheses_chart(hyps: list[dict]) -> alt.Chart:
         color=alt.Color("verdict:N", scale=alt.Scale(domain=list(VERDICT_STYLE), range=[v[0] for v in VERDICT_STYLE.values()]),
                         legend=alt.Legend(title="verdict")),
         tooltip=["hypothesis", "verdict", alt.Tooltip("final:Q", format=".0%", title="final"),
-                 alt.Tooltip("stated:Q", format=".0%", title="stated by generator"),
+                 alt.Tooltip("stated:Q", format=".0%", title="stated by generator (not counted)"),
                  alt.Tooltip("evidence:Q", format=".0%", title="evidence score")])
     ticks = alt.Chart(df).mark_tick(color=INK, thickness=2, size=22).encode(
-        y=y, x="stated:Q", tooltip=[alt.Tooltip("stated:Q", format=".0%", title="stated by generator")])
+        y=y, x="stated:Q", tooltip=[alt.Tooltip("stated:Q", format=".0%", title="stated by generator (not counted)")])
     return _base((bars + ticks).properties(height=alt.Step(48),
                                             title="Hypotheses — bar: confidence after critique · tick: generator's own claim"))
 
