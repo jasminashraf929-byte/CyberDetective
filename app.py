@@ -10,45 +10,31 @@ import json
 import shutil
 from pathlib import Path
 
-import altair as alt
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
-from cyberdetective.agents.correlation import SEVERITY_COLORS
+from cyberdetective import viz
 from cyberdetective.cdm.parse import open_or_build
 from cyberdetective.cdm.store import ProvenanceStore
 from cyberdetective.evaluate import evaluate, load_truth, truth_files
 from cyberdetective.llm import make_llm
 from cyberdetective.models import ts_of
 from cyberdetective.orchestrator import Orchestrator
+from cyberdetective.viz import BLUSH, BURGUNDY, INK, SEVERITY_COLORS
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / "cache"
 UPLOADS = CACHE / "uploads"
-VERDICT_ICON = {"Supported": "🟥", "Plausible": "🟧", "Weak": "⬜", "Contradicted": "⛔"}
-SEV_ORDER = ["low", "medium", "high", "critical"]
-BURGUNDY, PINK, BLUSH, INK = "#800020", "#F7CAC9", "#FFF5F6", "#3B0A1B"
-KIND_STYLE = {  # provenance graph node styling
-    "proc": ("#800020", "dot"), "file": ("#E58FA3", "square"), "fobj": ("#E58FA3", "square"),
-    "net": ("#C9A0AB", "diamond"), "ip": ("#4A0E1F", "triangle"),
+KIND_STYLE = {  # provenance graph node styling (colour, vis.js shape)
+    "proc": ("#800020", "dot"), "file": ("#D68A9E", "square"), "fobj": ("#D68A9E", "square"),
+    "net": ("#C9A0AB", "diamond"), "ip": ("#2F2A2C", "triangle"),
 }
-STEPS = ["Upload Logs", "Start Investigation", "Specialist Agents", "Correlate", "Reconstruct Attack",
-         "Verify", "Forensic Report"]
+STEPS = ["Upload logs", "Start investigation", "Specialist agents", "Correlate", "Reconstruct attack",
+         "Verify", "Forensic report"]
 
 st.set_page_config(page_title="CyberDetective", page_icon="🕵️", layout="wide")
-st.markdown(f"""<style>
-h1, h2, h3, h4 {{ color: {BURGUNDY}; }}
-[data-testid="stSidebar"] {{ background: linear-gradient(180deg, {PINK} 0%, #FCE4E8 100%); }}
-[data-testid="stMetricValue"] {{ color: {BURGUNDY}; }}
-div[data-testid="stMetric"] {{ background: white; border: 1px solid {PINK}; border-radius: 10px; padding: 8px 12px; }}
-.stTabs [aria-selected="true"] {{ color: {BURGUNDY} !important; }}
-.step {{ display:inline-block; padding:4px 10px; margin:2px; border-radius:14px; font-size:0.82rem;
-        border:1px solid {BURGUNDY}; color:{BURGUNDY}; background:white; }}
-.step.done {{ background:{BURGUNDY}; color:white; }}
-.arrow {{ color:{BURGUNDY}; margin:0 2px; }}
-code {{ color: {BURGUNDY}; }}
-</style>""", unsafe_allow_html=True)
+st.html(viz.CSS)
 
 
 # ------------------------------------------------------------------ helpers
@@ -81,14 +67,12 @@ def parse_window(enabled: bool, start: str, end: str):
     return int(lo.value), int(hi.value)
 
 
-def step_bar(done: int):
-    html = '<span class="arrow">→</span>'.join(
-        f'<span class="step{" done" if i < done else ""}">{s}</span>' for i, s in enumerate(STEPS))
-    st.markdown(html, unsafe_allow_html=True)
-
-
 def fmt_ns(ns) -> str:
     return f"{ts_of(ns):%Y-%m-%d %H:%M:%S}" if ns else "—"
+
+
+def chart(c):
+    st.altair_chart(c, width="stretch")
 
 
 # ------------------------------------------------------------------ sidebar
@@ -139,12 +123,15 @@ with st.sidebar:
                              help='{"indicators":[{"type":"ip|path|name","value":"…","description":"…"}]}')
 
 # ------------------------------------------------------------------ header
-st.title("🕵️ CyberDetective")
-st.caption("Agentic forensic investigation of Linux/FreeBSD kernel provenance — DARPA Transparent Computing "
-           "CADETS (CDM18). The system finds suspicious activity on its own: no starting event, UUID or IoC is supplied.")
 result = st.session_state.get("result")
 store_path = st.session_state.get("store_path")
-step_bar(7 if result else 1 if store_path else 0)
+st.html(viz.hero(
+    "🕵️ CyberDetective",
+    "Agentic forensic investigation of Linux/FreeBSD kernel provenance logs (DARPA Transparent Computing CADETS, "
+    "CDM18). Upload the host's logs: the agents decide what is suspicious, reconstruct the attack in order and back "
+    "every claim with the original records.",
+    ["Multi-agent", "Provenance graph", "MITRE ATT&CK", "LLM + critic", "No IoCs or starting point supplied"]))
+st.html(viz.stepper(STEPS, 7 if result else 1 if store_path else 0))
 
 c1, _ = st.columns([1, 3])
 run_clicked = c1.button("🔎 Start investigation", type="primary", disabled=not paths, width="stretch")
@@ -196,159 +183,172 @@ if run_clicked and store:
 if not store:
     st.info("Upload the host's logs in the sidebar and press **Start investigation**. "
             "Logs are indexed once and cached under `cache/`, so re-running on the same logs is instant.")
+    st.html(viz.section("How the investigation works") + viz.pipeline_svg())
     st.stop()
 
 meta = store.meta()
-tabs = st.tabs(["📊 Log overview", "🧭 Investigation", "⏱️ Timeline", "🕸️ Provenance graph",
-                "🔍 Findings & evidence", "⚖️ Hypotheses & critique", "📏 Evaluation", "📄 Report"])
+T = st.tabs(["🧭 Investigation", "📊 Log overview", "⏱️ Timeline", "🧩 ATT&CK matrix", "🕸️ Provenance graph",
+             "🔍 Findings & evidence", "⚖️ Hypotheses", "📏 Evaluation", "📄 Report"])
+corr = result["correlation"] if result else None
+primary = corr["primary"] if corr else []
+inc_span = ((min(f.ts_start for f in primary), max(f.ts_end for f in primary)) if primary else None)
 
-# ------------------------------------------------------------------ EDA
-with tabs[0]:
+# ------------------------------------------------------------------ log overview
+with T[1]:
     cnt = meta["counts"]
-    st.caption(("Loaded from cache" if st.session_state.get("from_cache") else "Parsed") +
-               f" · {', '.join(meta.get('sources', []))} · parse time {meta.get('parse_seconds')} s")
-    m = st.columns(6)
-    m[0].metric("CDM records", f"{meta['lines']:,}")
-    m[1].metric("Processes", f"{cnt['subjects']:,}")
-    m[2].metric("Files", f"{cnt['files']:,}")
-    m[3].metric("Network flows", f"{cnt['netflows']:,}")
-    m[4].metric("Key events kept", f"{cnt['key_events']:,}")
-    m[5].metric("Reduced edges", f"{cnt['aggregated_edges']:,}")
-    st.markdown(f"**Trace span:** {fmt_ns(meta['first_ts'])} → {fmt_ns(meta['last_ts'])} UTC · "
-                f"**Host address(es):** {', '.join(store.host_ips()) or 'unknown'} ({meta.get('host_ips_source')}) · "
-                f"**Principal records:** {meta.get('n_principals', 0)} · **Host records:** {meta.get('n_hosts', 0)}"
-                + (f" · **Time window filter:** {fmt_ns(meta['window'][0])} → {fmt_ns(meta['window'][1])}"
-                   if meta.get("window") else ""))
-
-    hist = pd.DataFrame([{"time": pd.Timestamp(int(k) * 60, unit="s"), "events": v}
-                         for k, v in meta["minute_hist"].items()])
-    if not hist.empty:
-        st.altair_chart(alt.Chart(hist).mark_area(color=BURGUNDY, opacity=0.75, line={"color": BURGUNDY}).encode(
-            x=alt.X("time:T", title="UTC"), y=alt.Y("events:Q", title="events / minute"),
-            tooltip=[alt.Tooltip("time:T", format="%Y-%m-%d %H:%M"), "events"]).properties(
-            height=220, title="Event volume over time (scroll to zoom, drag to pan)").interactive(), width="stretch")
+    span_h = (meta["last_ts"] - meta["first_ts"]) / 3.6e12 if meta.get("first_ts") else 0
+    st.html(viz.kpis([
+        ("🧾", "CDM records", f"{meta['lines']:,}", f"{meta.get('bad_lines', 0)} unreadable"),
+        ("⚙️", "Processes", f"{cnt['subjects']:,}", "Subject records + FORK"),
+        ("📄", "Files", f"{cnt['files']:,}", f"{cnt['paths']:,} with a known path"),
+        ("🔌", "Network flows", f"{cnt['netflows']:,}", "NetFlowObjects"),
+        ("🎯", "Key events kept", f"{cnt['key_events']:,}", "full raw record"),
+        ("🧮", "Reduced edges", f"{cnt['aggregated_edges']:,}", "process × object × type"),
+        ("⏳", "Trace span", f"{span_h:.1f} h", f"{fmt_ns(meta['first_ts'])[5:16]} → {fmt_ns(meta['last_ts'])[5:16]}"),
+    ]))
+    st.caption(("Loaded from cache" if st.session_state.get("from_cache") else "Parsed")
+               + f" · {', '.join(Path(s).name for s in meta.get('sources', []))} · indexing time "
+               f"{meta.get('parse_seconds')} s · host address(es) {', '.join(store.host_ips()) or 'unknown'} "
+               f"({meta.get('host_ips_source')}) · Principal records {meta.get('n_principals', 0)} · Host records "
+               f"{meta.get('n_hosts', 0)}"
+               + (f" · time filter {fmt_ns(meta['window'][0])} → {fmt_ns(meta['window'][1])}" if meta.get("window") else ""))
+    if meta["minute_hist"]:
+        chart(viz.volume_chart(meta["minute_hist"], inc_span).properties(
+            title="Event volume per minute (UTC)" + (" — shaded: reconstructed incident" if inc_span else "")))
     cA, cB = st.columns(2)
     et = pd.DataFrame(sorted(meta["event_types"].items(), key=lambda x: -x[1]), columns=["type", "count"])
     et["type"] = et["type"].str.replace("EVENT_", "")
-    cA.altair_chart(alt.Chart(et.head(20)).mark_bar(color=BURGUNDY).encode(
-        x=alt.X("count:Q", scale=alt.Scale(type="log"), title="count (log)"), y=alt.Y("type:N", sort="-x", title=None),
-        tooltip=["type", alt.Tooltip("count:Q", format=",")]).properties(height=420, title="Event types"),
-        width="stretch")
+    with cA:
+        chart(viz.bar_ranked(et.head(18), "type", "count", "Event types (log scale)", log=True))
     top_proc = pd.DataFrame([dict(r) for r in store.q(
         "SELECT name, count(DISTINCT subject) processes, sum(count) events FROM names WHERE name!='?' "
-        "GROUP BY name ORDER BY events DESC LIMIT 20")])
-    if not top_proc.empty:
-        cB.altair_chart(alt.Chart(top_proc).mark_bar(color="#D98BA0").encode(
-            x=alt.X("events:Q", title="events"), y=alt.Y("name:N", sort="-x", title=None),
-            tooltip=["name", "processes", alt.Tooltip("events:Q", format=",")]).properties(
-            height=420, title="Most active process images"), width="stretch")
+        "GROUP BY name ORDER BY events DESC LIMIT 18")])
+    with cB:
+        if not top_proc.empty:
+            chart(viz.bar_ranked(top_proc, "name", "events", "Most active process images", color=viz.ROSE))
     cC, cD = st.columns(2)
-    rk = pd.DataFrame(sorted(meta["record_kinds"].items(), key=lambda x: -x[1]), columns=["record type", "count"])
-    cC.markdown("**CDM record types**")
-    cC.dataframe(rk, hide_index=True, width="stretch")
     peers = pd.DataFrame([dict(r) for r in store.q(
         "SELECT raddr AS remote, count(*) AS flows, count(DISTINCT rport) AS ports FROM netflows "
-        "WHERE raddr NOT IN ('localhost','None','::1','127.0.0.1') GROUP BY raddr ORDER BY flows DESC LIMIT 15")])
-    cD.markdown("**Most frequent remote addresses (NetFlowObjects)**")
-    cD.dataframe(peers, hide_index=True, width="stretch")
+        "WHERE raddr NOT IN ('localhost','None','::1','127.0.0.1') GROUP BY raddr ORDER BY flows DESC LIMIT 12")])
+    with cC:
+        if not peers.empty:
+            chart(viz.bar_ranked(peers, "remote", "flows", "Most frequent remote addresses", color="#2F6FA8"))
+    with cD:
+        rk = pd.DataFrame(sorted(meta["record_kinds"].items(), key=lambda x: -x[1]), columns=["record type", "count"])
+        chart(viz.bar_ranked(rk, "record type", "count", "CDM record types (log scale)", color=viz.MUTED, log=True))
 
 if not result:
-    for t in tabs[1:]:
+    with T[0]:
+        st.info("Logs indexed. Press **Start investigation** to run the agents.")
+        st.html(viz.pipeline_svg())
+    for t in T[2:]:
         with t:
             st.info("Press **Start investigation** to run the agents.")
     st.stop()
 
-corr = result["correlation"]
-primary = corr["primary"]
 by_id = {f.id: f for f in result["findings"]}
+prim_ids = {f.id for f in primary}
 top = result["hypotheses"][0] if result["hypotheses"] else None
 
-# ------------------------------------------------------------------ investigation overview
-with tabs[1]:
+# ------------------------------------------------------------------ investigation
+with T[0]:
     if not primary:
-        st.success("No correlated suspicious activity was found in this evidence.")
+        st.success("No correlated suspicious activity was found in these logs.")
     else:
-        m = st.columns(5)
-        m[0].metric("Findings", len(result["findings"]), f"{len(primary)} in reconstructed incident", delta_color="off")
-        m[1].metric("Attack stages", len(corr["sequence"]))
-        m[2].metric("Candidate incidents", len(corr["incident_scores"]))
-        m[3].metric("Incident window", f"{primary[0].ts_start:%H:%M:%S}–{max(f.ts_end for f in primary):%H:%M:%S}",
-                    f"{primary[0].ts_start:%Y-%m-%d} UTC", delta_color="off")
-        if top:
-            m[4].metric("Top hypothesis", f"{top['final_confidence']:.0%}", top["verdict"], delta_color="off")
-            st.markdown(f"#### {VERDICT_ICON.get(top['verdict'], '')} {top['title']}")
-        st.markdown(" → ".join(f"`{s}`" for s in corr["sequence"]))
+        a = corr["assets"]
+        dur = (inc_span[1] - inc_span[0]).total_seconds() / 60
+        st.html(viz.verdict_card(top, f"{inc_span[0]:%Y-%m-%d %H:%M:%S} → {inc_span[1]:%H:%M:%S} UTC"))
+        st.html(viz.kpis([
+            ("🔎", "Findings", len(primary), f"of {len(result['findings'])} raised by the agents"),
+            ("🪜", "Attack stages", len(corr["sequence"]), "ATT&CK tactics"),
+            ("⏱️", "Duration", f"{dur:.0f} min", f"{inc_span[0]:%H:%M} → {inc_span[1]:%H:%M} UTC"),
+            ("⚙️", "Processes", len(a["processes"]), "involved"),
+            ("📄", "Files", len(a["files"]), "written / executed / deleted"),
+            ("🌐", "External peers", len(a["external_ips"]), "remote addresses"),
+            ("🧩", "Candidate incidents", len(corr["incident_scores"]), "ranked, top one shown"),
+        ]))
+        st.html(viz.section("Kill chain — stages observed in the reconstructed incident") + viz.kill_chain(primary))
         if corr.get("root_cause"):
             r0 = corr["root_cause"][0]
-            st.markdown(f"**Entry point (backward provenance tracking):** `{r0['label']}` → {r0['into']} "
-                        f"at {r0['ts'][:19]} UTC ({r0['type']})")
-        a = corr["assets"]
-        cols = st.columns(3)
-        cols[0].markdown("**Processes**\n\n" + "\n".join(f"- {v}" for v in a["processes"].values()))
-        cols[1].markdown("**Files**\n\n" + ("\n".join(f"- `{x}`" for x in a["files"]) or "—"))
-        cols[2].markdown("**External peers**\n\n" + ("\n".join(f"- {x}" for x in a["external_ips"]) or "—"))
+            st.html(f'<div class="cd-card"><h4>🚪 Entry point (backward provenance tracking)</h4>'
+                    f'<span class="cd-tag">🌐 {viz.e(str(r0["label"]))}</span> → <span class="cd-tag">⚙️ '
+                    f'{viz.e(str(r0["into"]))}</span> at <b>{viz.e(str(r0["ts"])[:19])} UTC</b> '
+                    f'({viz.e(str(r0["type"]))})</div>')
         for g in result.get("gaps", []):
-            st.warning("Visibility gap — " + g["text"])
-
-    st.markdown("##### Incident ranking (chain-composition score)")
-    st.caption("Every connected group of findings is a candidate incident. The score rewards stage coverage, "
-               "independent agents and the network-entry → drop → execute → outbound chain shape.")
-    inc = pd.DataFrame(corr["incident_scores"])
-    if not inc.empty:
-        inc.insert(0, "rank", range(1, len(inc) + 1))
-        for col in ("start", "end"):
-            inc[col] = inc[col].astype(str).str[:19]
-        inc["finding_ids"] = inc["finding_ids"].map(lambda x: ", ".join(x[:8]) + (" …" if len(x) > 8 else ""))
-        st.dataframe(inc[["rank", "score", "findings", "tactics", "agents", "chain_links", "network_entry",
-                          "dropped_and_run", "outbound_c2", "start", "end", "finding_ids"]],
-                     hide_index=True, width="stretch")
-    st.markdown("##### Agent trace")
-    st.dataframe(pd.DataFrame(result["trace"]), hide_index=True, width="stretch", height=320)
-    st.caption("Timings (s): " + ", ".join(f"{k} {v}" for k, v in result["timings"].items())
-               + f" · reasoning engine: {result['engine']}")
-    for c in result.get("llm_calls", []):
-        with st.expander(f"LLM call — {c['agent']} ({c['model']})"):
+            st.warning("Visibility gap — " + g["text"], icon="⚠️")
+        left, right = st.columns([3, 2], gap="large")
+        with left:
+            st.html(viz.section("Attack story — every finding in time order") + viz.attack_story(primary))
+        with right:
+            tags = lambda xs, ic: "".join(f'<span class="cd-tag">{ic} {viz.e(str(x))}</span>' for x in xs) or "—"  # noqa: E731
+            st.html(viz.section("Affected entities")
+                    + f'<div class="cd-card"><h4>Processes</h4>{tags(a["processes"].values(), "⚙️")}'
+                      f'<h4 style="margin-top:12px">Files</h4>{tags(a["files"], "📄")}'
+                      f'<h4 style="margin-top:12px">External peers</h4>{tags(a["external_ips"], "🌐")}</div>')
+            st.html(viz.section("Findings by agent and severity") + viz.severity_legend())
+            chart(viz.agent_severity_chart(primary).properties(title=""))
+            chart(viz.incident_scores_chart(corr["incident_scores"]))
+    with st.expander("Incident ranking table"):
+        inc = pd.DataFrame(corr["incident_scores"])
+        if not inc.empty:
+            inc.insert(0, "rank", range(1, len(inc) + 1))
+            for col in ("start", "end"):
+                inc[col] = inc[col].astype(str).str[:19]
+            inc["finding_ids"] = inc["finding_ids"].map(lambda x: ", ".join(x[:8]) + (" …" if len(x) > 8 else ""))
+            st.dataframe(inc[["rank", "score", "findings", "tactics", "agents", "chain_links", "network_entry",
+                              "dropped_and_run", "outbound_c2", "start", "end", "finding_ids"]],
+                         hide_index=True, width="stretch")
+    with st.expander("Agent trace, timings and LLM calls"):
+        tm = pd.DataFrame([{"step": k, "seconds": v} for k, v in result["timings"].items()])
+        if not tm.empty:
+            chart(viz.bar_ranked(tm, "step", "seconds", f"Step timings — reasoning engine: {result['engine']}",
+                                 fmt=".2f"))
+        st.dataframe(pd.DataFrame(result["trace"]), hide_index=True, width="stretch", height=320)
+        for c in result.get("llm_calls", []):
+            st.markdown(f"**LLM call — {c['agent']} ({c['model']})**")
             st.code(c["prompt"], language="json")
             st.code(c["response"], language="json")
 
 # ------------------------------------------------------------------ timeline
-with tabs[2]:
+with T[2]:
     scope = st.radio("Show", ["Reconstructed incident", "All findings (incl. separate activity)"], horizontal=True)
     fs = primary if scope.startswith("Reconstructed") else result["findings"]
     if fs:
-        prim_ids = {f.id for f in primary}
         stage_order = corr["sequence"] + sorted({f.tactic for f in fs} - set(corr["sequence"]))
-        tl = pd.DataFrame([{"time": f.ts_start.tz_convert(None), "end": f.ts_end.tz_convert(None), "stage": f.tactic,
-                            "finding": f"{f.id} {f.title}", "technique": f"{f.technique_id} {f.technique}",
-                            "severity": f.severity, "confidence": f.confidence,
-                            "incident": "reconstructed" if f.id in prim_ids else "separate",
-                            "entities": ", ".join(dict.fromkeys(list(f.labels.values())[:4])),
-                            "evidence": len(f.evidence_ids)} for f in fs])
-        sel = alt.selection_point(fields=["severity"], bind="legend")
-        base = alt.Chart(tl).encode(
-            y=alt.Y("stage:N", sort=stage_order, title=None, axis=alt.Axis(grid=True, gridColor="#F3D4DA")))
-        spans = base.mark_rule(strokeWidth=3, color="#D98BA0").encode(x="time:T", x2="end:T")
-        dots = base.mark_point(filled=True, stroke="white", strokeWidth=1.5).encode(
-            x=alt.X("time:T", title="UTC", axis=alt.Axis(format="%m-%d %H:%M")),
-            size=alt.Size("confidence:Q", scale=alt.Scale(range=[80, 420]), legend=None),
-            color=alt.Color("severity:N", scale=alt.Scale(domain=SEV_ORDER, range=[SEVERITY_COLORS[s] for s in SEV_ORDER]),
-                            legend=alt.Legend(orient="top", title="severity (click to filter)")),
-            shape=alt.Shape("incident:N", legend=alt.Legend(orient="top", title=None)),
-            opacity=alt.condition(sel, alt.value(1), alt.value(0.15)),
-            tooltip=["finding", "technique", "stage", "severity", "confidence", "entities", "evidence",
-                     alt.Tooltip("time:T", format="%Y-%m-%d %H:%M:%S"), alt.Tooltip("end:T", format="%H:%M:%S")])
-        st.altair_chart((spans + dots.add_params(sel)).properties(
-            height=alt.Step(48), title="Attack timeline — scroll to zoom, drag to pan, hover for detail"
-        ).interactive(), width="stretch")
-        st.dataframe(tl.sort_values("time")[["time", "stage", "technique", "finding", "severity", "confidence",
-                                             "entities", "incident"]], hide_index=True, width="stretch")
+        tl_chart, tl = viz.timeline_chart(fs, prim_ids, stage_order)
+        chart(tl_chart.properties(title="Attack timeline — scroll to zoom, drag to pan, click the legend to filter"))
+        lanes = viz.process_lanes(store, primary)
+        if lanes is not None:
+            chart(lanes)
+        with st.expander("Timeline table"):
+            st.dataframe(tl.sort_values("time")[["time", "stage", "technique", "finding", "severity", "confidence",
+                                                 "entities", "incident"]], hide_index=True, width="stretch")
+
+# ------------------------------------------------------------------ ATT&CK matrix
+with T[3]:
+    inc_only = st.toggle("Reconstructed incident only", value=True)
+    fs = primary if inc_only else result["findings"]
+    st.html(viz.legend([(SEVERITY_COLORS[s], "square", s) for s in viz.SEV_ORDER]
+                       + ([("#FFFFFF", "square", "white, dashed = separate activity")] if not inc_only else []))
+            + viz.attack_matrix(fs, prim_ids))
+    st.caption("One column per ATT&CK tactic in kill-chain order; one tile per detected technique, coloured by the "
+               "highest severity among its findings. Hover a tile to see the findings behind it.")
+    c1, c2 = st.columns(2)
+    with c1:
+        chart(viz.tactic_chart(fs))
+    with c2:
+        st.html(viz.severity_legend())
+        chart(viz.agent_severity_chart(fs))
 
 # ------------------------------------------------------------------ provenance graph
-with tabs[3]:
+with T[4]:
     from pyvis.network import Network
     view = st.radio("Graph", ["Provenance (processes · files · flows)", "Finding-level attack path"], horizontal=True)
-    net = Network(height="680px", width="100%", directed=True, cdn_resources="in_line", bgcolor=BLUSH, font_color=INK)
+    net = Network(height="680px", width="100%", directed=True, cdn_resources="in_line", bgcolor="#FFFFFF", font_color=INK)
     if view.startswith("Provenance"):
+        st.html(viz.legend([(KIND_STYLE["proc"][0], "circle", "process"), (KIND_STYLE["file"][0], "square", "file"),
+                            (KIND_STYLE["net"][0], "diamond", "network flow"), (KIND_STYLE["ip"][0], "triangle", "remote IP"),
+                            (BURGUNDY, "circle", "large, bold = named in a finding")]))
         g = corr["prov_graph"]
         for n, d in g.nodes(data=True):
             kind = d.get("kind", n.split(":")[0])
@@ -358,24 +358,24 @@ with tabs[3]:
                 f"\nlocality: {d['locality']}" if d.get("locality") else "") + (
                 "\nfindings: " + ", ".join(fids) if fids else "")
             net.add_node(n, label=str(d.get("label", n))[:38], title=title, color=color, shape=shape,
-                         size=22 if fids else 13, borderWidth=3 if fids else 1,
+                         size=24 if fids else 13, borderWidth=3 if fids else 1,
                          font={"size": 22 if fids else 16, "color": INK})
         for a_, b_, d in g.edges(data=True):
             ts = f"{ts_of(d['ts']):%H:%M:%S}" if d.get("ts") else ""
             net.add_edge(a_, b_, label=d.get("type", ""), title=f"{d.get('type')} {ts} ×{d.get('count', 1)}\n"
-                         f"event {d.get('uuid') or '—'}", color="#A8324F", arrows="to", font={"size": 9})
+                         f"event {d.get('uuid') or '—'}", color="#B84A6C", arrows="to", font={"size": 9})
         net.barnes_hut(gravity=-2500, central_gravity=0.4, spring_length=90)
-        st.caption("Burgundy dots = processes · pink squares = files · diamonds = network flows · dark triangles = "
-                   "remote IPs. Large/bold nodes are named in findings. Drag, zoom and hover for details.")
     else:
+        st.html(viz.legend([(SEVERITY_COLORS[s], "square", s) for s in viz.SEV_ORDER]))
         for f in primary:
-            net.add_node(f.id, label=f"{f.ts_start:%H:%M:%S}\n{f.id} {f.technique_id}",
+            net.add_node(f.id, label=f"{f.ts_start:%H:%M:%S}\n{f.id} {f.technique_id}\n{f.tactic}",
                          title=f"{f.title}\n{f.tactic} · {f.severity} · conf {f.confidence}",
-                         color=SEVERITY_COLORS[f.severity], shape="box", font={"color": "white"})
+                         color=SEVERITY_COLORS[f.severity], shape="box",
+                         font={"color": viz.SEV_TEXT[f.severity], "size": 16}, margin=10)
         for a_, b_, d in corr["graph"].edges(data=True):
             net.add_edge(a_, b_, title=f"linked via {d.get('via', '')}", color=BURGUNDY, arrows="to")
         net.set_options(json.dumps({"layout": {"hierarchical": {"enabled": True, "direction": "LR",
-                                                                "sortMethod": "directed", "levelSeparation": 190}},
+                                                                "sortMethod": "directed", "levelSeparation": 200}},
                                     "physics": {"enabled": False}}))
     # The graph is laid out while its tab may be hidden (zero-size iframe): re-fit whenever it gets a real size.
     fit_js = """<script>
@@ -383,10 +383,12 @@ with tabs[3]:
     if (typeof network !== 'undefined') { network.once('stabilizationIterationsDone', cdFit); }
     new ResizeObserver(cdFit).observe(document.body);
     </script></body>"""
-    components.html(net.generate_html().replace("</body>", fit_js, 1), height=700, scrolling=False)
+    html_graph = net.generate_html().replace("</body>", fit_js, 1).replace(
+        "border: 1px solid lightgray", "border: 1px solid #F1D9DE; border-radius: 14px")
+    components.html(html_graph, height=700, scrolling=False)
 
 # ------------------------------------------------------------------ findings & evidence
-with tabs[4]:
+with T[5]:
     scope = st.radio("Scope", ["Reconstructed incident", "Separate activity", "All"], horizontal=True, key="fscope")
     others = [f for c in corr["others"] for f in c]
     fs = primary if scope.startswith("Recon") else others if scope.startswith("Sep") else result["findings"]
@@ -394,31 +396,36 @@ with tabs[4]:
         st.dataframe(pd.DataFrame([{"id": f.id, "time": f.ts_start.strftime("%Y-%m-%d %H:%M:%S"), "agent": f.agent,
                                     "tactic": f.tactic, "technique": f.technique_id, "severity": f.severity,
                                     "confidence": f.confidence, "title": f.title, "evidence": len(f.evidence_ids)}
-                                   for f in fs]), hide_index=True, width="stretch")
+                                   for f in fs]), hide_index=True, width="stretch",
+                     column_config={"confidence": st.column_config.ProgressColumn(
+                         "confidence", min_value=0.0, max_value=1.0, format="percent")})
         pick = st.selectbox("Inspect finding", [f.id for f in fs],
                             format_func=lambda i: f"{i} — {by_id[i].title}")
         f = by_id[pick]
-        st.markdown(f"### {f.id} · {f.title}")
-        st.markdown(f"**{f.agent}** · {f.tactic} · `{f.technique_id}` {f.technique} · severity **{f.severity}** · "
-                    f"confidence **{f.confidence:.0%}** · rule `{f.rule}`  \n{f.ts_start:%Y-%m-%d %H:%M:%S} → "
-                    f"{f.ts_end:%H:%M:%S} UTC")
-        st.write(f.description)
-        cc = st.columns(2)
-        cc[0].markdown("**Entities**\n\n" + "\n".join(f"- `{k.split(':')[0]}` {v}" for k, v in f.labels.items()))
-        cc[1].markdown("**Rule metrics**")
-        cc[1].json(f.metrics, expanded=False)
+        ents = "".join(f'<span class="cd-tag">{viz.KIND_ICON.get(k.split(":")[0], "")} {viz.e(str(v))}</span>'
+                       for k, v in f.labels.items())
+        st.html(f'<div class="cd-card"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;'
+                f'color:{viz.MUTED};font-size:.8rem">{viz.sev_badge(f.severity)}<span>{viz.TACTIC_ICON.get(f.tactic, "")} '
+                f'{viz.e(f.tactic)}</span>·<code>{viz.e(f.technique_id)}</code> {viz.e(f.technique)} · {viz.e(f.agent)} · '
+                f'rule <code>{viz.e(f.rule)}</code> · confidence <b>{f.confidence:.0%}</b></div>'
+                f'<h3 style="margin:6px 0">{viz.e(f.id)} · {viz.e(f.title)}</h3>'
+                f'<div style="color:{viz.MUTED};font-size:.82rem;margin-bottom:6px">{f.ts_start:%Y-%m-%d %H:%M:%S} → '
+                f'{f.ts_end:%H:%M:%S} UTC · {len(f.evidence_ids)} supporting event(s)</div>'
+                f'<div style="margin-bottom:8px">{viz.e(f.description)}</div>{ents}</div>')
+        with st.expander("Rule metrics"):
+            st.json(f.metrics)
         for line in f.intel:
             st.caption("🛰️ " + line)
-        st.markdown("**Original supporting evidence (CDM records)**")
-        missing = [e for e in f.evidence_ids[:10] if e not in result["evidence"]]
+        st.html(viz.section("Original supporting evidence — raw CDM records"))
+        missing = [x for x in f.evidence_ids[:10] if x not in result["evidence"]]
         recs = {**result["evidence"], **(store.raw_records(missing) if missing else {})}
-        for e in f.evidence_ids[:10]:
-            rec = recs.get(e)
+        for x in f.evidence_ids[:10]:
+            rec = recs.get(x)
             if not rec:
-                st.caption(f"`{e}` — record not retrievable (source file moved?)")
+                st.caption(f"`{x}` — record not retrievable (source file moved?)")
                 continue
             agg = rec.get("aggregate")
-            label = f"{rec['type'].replace('EVENT_', '')} · {fmt_ns(rec['ts'])} · event {e}" + (
+            label = f"{rec['type'].replace('EVENT_', '')} · {fmt_ns(rec['ts'])} · event {x}" + (
                 f" · representative of {agg['count']} events ({fmt_ns(agg['first_ts'])[11:]}–{fmt_ns(agg['last_ts'])[11:]})"
                 if agg else "")
             with st.expander(label):
@@ -430,25 +437,22 @@ with tabs[4]:
             st.caption(f"+{len(f.evidence_ids) - 10} more event UUIDs: " + ", ".join(f.evidence_ids[10:30]))
 
 # ------------------------------------------------------------------ hypotheses
-with tabs[5]:
+with T[6]:
     st.caption("The Hypothesis agent proposes competing explanations from findings only (never raw records). The "
                "Critic verifies every cited finding ID and every named IP/path against the evidence store, checks "
                "stage coverage and temporal order, and applies an ACH-style inconsistency penalty.")
-    for h in result["hypotheses"]:
+    if result["hypotheses"]:
+        chart(viz.hypotheses_chart(result["hypotheses"]))
+    for i, h in enumerate(result["hypotheses"]):
+        col, sym = viz.VERDICT_STYLE.get(h["verdict"], (viz.MUTED, "•"))
         with st.container(border=True):
-            st.markdown(f"#### {VERDICT_ICON.get(h['verdict'], '')} {h['title']}")
-            st.progress(float(h["final_confidence"]),
-                        text=f"{h['verdict']} — final {h['final_confidence']:.0%} (stated {h['stated_confidence']:.0%}, "
-                             f"evidence {h['evidence_score']:.0%}, source: {h.get('source')})")
+            st.html(f'<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">'
+                    f'<span class="cd-badge" style="background:{col};color:#fff">{sym} {viz.e(h["verdict"])}</span>'
+                    f'<b style="font-size:1.05rem;color:{INK}">H{i + 1}. {viz.e(h["title"])}</b>'
+                    f'<span style="color:{viz.MUTED};font-size:.8rem">final {h["final_confidence"]:.0%} · stated '
+                    f'{h["stated_confidence"]:.0%} · evidence {h["evidence_score"]:.0%} · source '
+                    f'{viz.e(str(h.get("source")))}</span></div>' + viz.check_meters(h["metrics"]))
             st.write(h.get("narrative", ""))
-            mm = st.columns(6)
-            mt = h["metrics"]
-            mm[0].metric("Stage coverage", f"{mt['stage_coverage']:.0%}")
-            mm[1].metric("Explains serious", f"{mt['explains_serious']:.0%}")
-            mm[2].metric("Independent agents", mt["independent_agents"])
-            mm[3].metric("Temporal order", f"{mt['temporal_consistency']:.0%}")
-            mm[4].metric("Inconsistency", f"{mt['inconsistency']:.0%}")
-            mm[5].metric("Invalid cites / entities", f"{mt['invalid_citations']} / {mt.get('unknown_entities', 0)}")
             for fl in h["flags"]:
                 (st.error if fl.startswith(("CONTRADICTED", "HALLUCINATION")) else st.warning)(fl)
             st.markdown(f"**Critic:** {h.get('critique', '')}")
@@ -457,53 +461,45 @@ with tabs[5]:
             st.caption("Attack path: " + " → ".join(h["attack_path"]))
 
 # ------------------------------------------------------------------ evaluation
-with tabs[6]:
+with T[7]:
     st.caption("Evaluation only. The official ground truth is read here, after the investigation, by "
                "`cyberdetective/evaluate.py`. It is never an input to any agent, rule, prompt or intel feed.")
     gts = truth_files()
     if not gts:
         st.info("No ground-truth file found.")
     else:
-        gt = st.selectbox("Ground truth", gts, format_func=lambda p: p.name)
-        if st.button("Evaluate against ground truth"):
+        c1, c2 = st.columns([3, 1])
+        gt = c1.selectbox("Ground truth", gts, format_func=lambda p: p.name)
+        c2.write("")
+        if c2.button("📏 Evaluate", type="primary", width="stretch"):
             st.session_state["evaluation"] = evaluate(result, load_truth(gt), store)
         ev = st.session_state.get("evaluation")
         if ev:
-            st.markdown(f"**Scenario:** {ev['scenario']}")
-            el = ev["entity_level"]
+            el, nl, tq, w = ev["entity_level"], ev["node_level"], ev["techniques"], ev["window"]
+            num = lambda v, f="{:.2f}": f.format(v) if isinstance(v, (int, float)) else str(v)  # noqa: E731
+            st.html(viz.section(ev["scenario"]) + viz.kpis([
+                ("🎯", "Entity F1", num(el["all"]["f1"]), f"P {num(el['all']['precision'])} · R {num(el['all']['recall'])}"),
+                ("👁️", "Entity F1 (observable)", num(el["all_observable"]["f1"]), "IoCs present in the logs"),
+                ("🧬", "Node-level F1", num(nl["f1"]) if isinstance(nl, dict) else "N/A",
+                 f"P {num(nl['precision'])} · R {num(nl['recall'])}" if isinstance(nl, dict) else "no labels"),
+                ("🧩", "ATT&CK F1", num(tq["f1"]) if isinstance(tq, dict) else "N/A",
+                 f"P {num(tq['precision'])} · R {num(tq['recall'])}" if isinstance(tq, dict) else ""),
+                ("🪜", "Stage order τ", num(ev["stage_order_kendall_tau"]), "Kendall tau"),
+                ("🕒", "In official window", f"{w['fraction_of_findings_inside']:.0%}" if isinstance(w, dict) else "N/A",
+                 f"start offset {w['start_offset_min']:+.1f} min" if isinstance(w, dict) else ""),
+            ]))
+            chart(viz.eval_chart(el))
             rows = [{"set": k, "precision": v["precision"], "recall": v["recall"], "F1": v["f1"],
                      "true positives": ", ".join(v["tp"]), "false positives": ", ".join(v["fp"]),
                      "missed": ", ".join(v["fn"])} for k, v in el.items()]
-            st.markdown("##### Entity level (reconstructed incident vs official IoCs)")
             st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-            nl = ev["node_level"]
-            st.markdown("##### Node level (UUIDs) vs third-party labels")
             if isinstance(nl, dict):
-                c = st.columns(4)
-                c[0].metric("Precision", nl["precision"])
-                c[1].metric("Recall", nl["recall"])
-                c[2].metric("F1", nl["f1"])
-                c[3].metric("Predicted / labelled nodes", f"{nl['predicted_nodes']} / {nl['truth_nodes']}")
-                st.caption(f"Labels: {nl['label_source']}. Missed: {', '.join(nl['fn']) or 'none'}")
-            else:
-                st.write(nl)
-            tq = ev["techniques"]
-            st.markdown("##### ATT&CK techniques")
+                st.caption(f"Node level: {nl['predicted_nodes']} predicted / {nl['truth_nodes']} labelled nodes. "
+                           f"Labels: {nl['label_source']}. Missed: {', '.join(nl['fn']) or 'none'}")
             if isinstance(tq, dict):
-                c = st.columns(3)
-                c[0].metric("Precision", tq["precision"])
-                c[1].metric("Recall", tq["recall"])
-                c[2].metric("F1", tq["f1"])
-                st.caption(f"Matched {', '.join(tq['matched'])} · missed {', '.join(tq['missed']) or '—'} · extra "
-                           f"{', '.join(tq['extra']) or '—'}. {tq['note']}")
-            else:
-                st.write(tq)
-            c = st.columns(3)
-            c[0].metric("Stage order Kendall τ", ev["stage_order_kendall_tau"])
-            w = ev["window"]
+                st.caption(f"Techniques matched {', '.join(tq['matched'])} · missed {', '.join(tq['missed']) or '—'} · "
+                           f"extra {', '.join(tq['extra']) or '—'}. {tq['note']}")
             if isinstance(w, dict):
-                c[1].metric("Findings inside official window", f"{w['fraction_of_findings_inside']:.0%}")
-                c[2].metric("Incident start vs official start", f"{w['start_offset_min']:+.1f} min")
                 st.caption(f"Official window {w['official']}; reconstructed {w['incident_start'][:19]} → "
                            f"{w['incident_end'][:19]}; separate-activity findings inside the window: "
                            f"{w['other_clusters_inside_window']}")
@@ -515,12 +511,13 @@ with tabs[6]:
                 st.json(ev)
 
 # ------------------------------------------------------------------ report
-with tabs[7]:
+with T[8]:
     c = st.columns(3)
     c[0].download_button("⬇️ Report (Markdown)", result["report"], file_name="cyberdetective_report.md",
                          mime="text/markdown", width="stretch")
     c[1].download_button("⬇️ Report (HTML)", result["report_html"], file_name="cyberdetective_report.html",
-                         mime="text/html", width="stretch")
+                         mime="text/html", width="stretch", type="primary")
     c[2].download_button("⬇️ Findings (JSON)", json.dumps([f.to_dict() for f in result["findings"]], indent=1, default=str),
                          file_name="cyberdetective_findings.json", mime="application/json", width="stretch")
-    st.markdown(result["report"])
+    with st.container(border=True):
+        st.markdown(result["report"])

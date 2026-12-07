@@ -1,0 +1,498 @@
+"""Visual components for the Streamlit UI: theme CSS, HTML widgets and Altair chart builders.
+
+Pure functions: they take findings / correlation results and return HTML strings or Altair charts, so the app
+stays declarative and these pieces can be reused in notebooks.
+
+Palettes were checked with a colour-vision-deficiency validator against the page surface #FFF5F6:
+* severity is an ordered single-hue (burgundy) ramp — light → dark = low → critical;
+* agents are a categorical palette in fixed order (identity, never rank).
+"""
+from __future__ import annotations
+
+import base64
+import html
+from collections import Counter, defaultdict
+
+import altair as alt
+import pandas as pd
+
+from .models import SEVERITY_RANK, STAGES, ts_of
+
+BURGUNDY, ROSE, PINK, BLUSH, INK, MUTED = "#800020", "#B84A6C", "#F7CAC9", "#FFF5F6", "#3B0A1B", "#8A6670"
+GRID, NEUTRAL = "#F1D9DE", "#CBB7BD"
+FONT = "'Segoe UI', Inter, -apple-system, BlinkMacSystemFont, Roboto, sans-serif"
+SEV_ORDER = ["low", "medium", "high", "critical"]
+SEVERITY_COLORS = {"low": "#D68A9E", "medium": "#B84A6C", "high": "#86193A", "critical": "#4A0616"}
+SEV_TEXT = {"low": INK, "medium": "#FFFFFF", "high": "#FFFFFF", "critical": "#FFFFFF"}
+AGENT_ORDER = ["ProcessAgent", "FileActivityAgent", "NetworkAgent", "SystemEventsAgent", "ThreatIntelAgent"]
+AGENT_COLORS = dict(zip(AGENT_ORDER, ["#A3264B", "#2F6FA8", "#C17A12", "#0F9483", "#7550A8"]))
+VERDICT_STYLE = {"Supported": ("#4A0616", "●"), "Plausible": ("#B84A6C", "◐"), "Weak": ("#8A6670", "○"),
+                 "Contradicted": ("#5A5A5A", "⊘")}
+TACTIC_ICON = {
+    "Reconnaissance": "🔭", "Initial Access": "🚪", "Execution": "⚙️", "Persistence": "📌",
+    "Privilege Escalation": "⬆️", "Defense Evasion": "🥷", "Credential Access": "🔑", "Discovery": "🧭",
+    "Lateral Movement": "↔️", "Collection": "🗂️", "Command and Control": "📡", "Exfiltration": "📤", "Impact": "💥",
+}
+KIND_ICON = {"proc": "⚙️", "file": "📄", "ip": "🌐", "net": "🔌"}
+e = html.escape
+
+
+# ------------------------------------------------------------------ theme
+CSS = f"""<style>
+.cd-hero, .cd-card, .cd-kpis, .cd-steps, .cd-chain, .cd-story, .cd-matrix, .cd-legend, .cd-checks {{ font-family: {FONT}; }}
+h1, h2, h3, h4 {{ color: {BURGUNDY}; font-weight: 700; letter-spacing: -0.01em; }}
+[data-testid="stSidebar"] {{ background: linear-gradient(180deg, {PINK} 0%, #FCE4E8 100%); }}
+[data-testid="stSidebar"] h2 {{ font-size: 1.05rem; text-transform: uppercase; letter-spacing: .06em; }}
+.block-container {{ padding-top: 3.2rem; }}
+div[data-testid="stMetric"] {{ background: #fff; border: 1px solid {GRID}; border-left: 4px solid {BURGUNDY};
+  border-radius: 12px; padding: 10px 14px; box-shadow: 0 1px 2px rgba(128,0,32,.06); }}
+[data-testid="stMetricValue"] {{ color: {BURGUNDY}; }}
+.stTabs [data-baseweb="tab-list"] {{ gap: 4px; border-bottom: 1px solid {GRID}; }}
+.stTabs [data-baseweb="tab"] {{ border-radius: 10px 10px 0 0; padding: 8px 14px; }}
+.stTabs [aria-selected="true"] {{ background: #fff; color: {BURGUNDY} !important; font-weight: 600; }}
+code {{ color: {BURGUNDY}; }}
+
+.cd-hero {{ background: linear-gradient(120deg, {BURGUNDY} 0%, #9E1F45 45%, {ROSE} 100%); color: #fff;
+  border-radius: 18px; padding: 22px 28px; margin-bottom: 14px; position: relative; overflow: hidden;
+  box-shadow: 0 8px 24px rgba(128,0,32,.18); }}
+.cd-hero:after {{ content: ""; position: absolute; right: -60px; top: -60px; width: 260px; height: 260px;
+  border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.18), rgba(255,255,255,0) 70%); }}
+.cd-hero h1 {{ color: #fff; margin: 0; font-size: 2.1rem; font-weight: 800; }}
+.cd-hero p {{ margin: 6px 0 12px; opacity: .92; max-width: 900px; }}
+.cd-chip {{ display: inline-block; background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.35);
+  color: #fff; border-radius: 999px; padding: 3px 11px; margin: 0 6px 4px 0; font-size: .78rem; }}
+
+.cd-steps {{ display: flex; gap: 0; margin: 4px 0 14px; flex-wrap: wrap; }}
+.cd-step {{ display: flex; align-items: center; gap: 8px; color: {MUTED}; font-size: .78rem; font-weight: 500;
+  padding-right: 6px; margin-bottom: 4px; }}
+.cd-step .n {{ width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center;
+  justify-content: center; border: 2px solid {NEUTRAL}; background: #fff; font-size: .75rem; font-weight: 700; }}
+.cd-step.done {{ color: {BURGUNDY}; }}
+.cd-step.done .n {{ background: {BURGUNDY}; border-color: {BURGUNDY}; color: #fff; }}
+.cd-step .bar {{ width: 16px; height: 2px; background: {NEUTRAL}; }}
+.cd-step.done .bar {{ background: {BURGUNDY}; }}
+
+.cd-kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 10px; margin: 8px 0 16px; }}
+.cd-kpi {{ background: #fff; border: 1px solid {GRID}; border-radius: 14px; padding: 12px 14px;
+  box-shadow: 0 1px 2px rgba(128,0,32,.05); }}
+.cd-kpi .lab {{ color: {MUTED}; font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }}
+.cd-kpi .val {{ white-space: nowrap; color: {INK}; font-size: 1.4rem; font-weight: 700; line-height: 1.25; margin-top: 2px; }}
+.cd-kpi .sub {{ color: {MUTED}; font-size: .76rem; }}
+.cd-kpi .ic {{ float: right; font-size: 1.2rem; opacity: .85; }}
+
+.cd-card {{ background: #fff; border: 1px solid {GRID}; border-radius: 16px; padding: 16px 20px; margin-bottom: 14px;
+  box-shadow: 0 1px 3px rgba(128,0,32,.06); }}
+.cd-card h4 {{ margin: 0 0 8px; font-size: 1rem; }}
+.cd-sec {{ color: {MUTED}; font-size: .78rem; text-transform: uppercase; letter-spacing: .07em; font-weight: 700;
+  margin: 18px 0 8px; }}
+
+.cd-verdict {{ display: grid; grid-template-columns: 170px 1fr; gap: 22px; align-items: center; }}
+.cd-verdict .big {{ font-size: 3rem; font-weight: 800; color: {BURGUNDY}; line-height: 1; }}
+.cd-verdict .meter {{ height: 6px; background: {GRID}; border-radius: 3px; margin: 8px 0 4px; overflow: hidden; }}
+.cd-verdict .meter > div {{ height: 100%; background: {BURGUNDY}; border-radius: 3px; }}
+.cd-badge {{ display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: .74rem; font-weight: 600; }}
+.cd-verdict .title {{ font-size: 1.15rem; font-weight: 700; color: {INK}; margin: 4px 0 6px; }}
+.cd-verdict .narr {{ color: #5A3440; font-size: .9rem; line-height: 1.45; }}
+
+.cd-chain {{ display: flex; gap: 6px; overflow-x: auto; padding: 4px 0 8px; }}
+.cd-stage {{ min-width: 0; flex: 1 1 0; border-radius: 12px; padding: 9px 4px; border: 1px dashed {NEUTRAL};
+  background: rgba(255,255,255,.55); color: {NEUTRAL}; text-align: center; font-size: .68rem; line-height: 1.2; }}
+.cd-stage .ic {{ font-size: 1.25rem; display: block; filter: grayscale(1); opacity: .5; }}
+.cd-stage .nm {{ font-weight: 600; display: block; margin-top: 2px; }}
+.cd-stage.on {{ border: 1px solid {BURGUNDY}; background: #fff; color: {INK}; box-shadow: 0 2px 6px rgba(128,0,32,.12); }}
+.cd-stage.on .ic {{ filter: none; opacity: 1; }}
+.cd-stage .ct {{ display: inline-block; margin-top: 5px; background: {BURGUNDY}; color: #fff; border-radius: 999px;
+  padding: 1px 8px; font-weight: 700; }}
+.cd-stage .tm {{ display: block; color: {MUTED}; margin-top: 3px; font-variant-numeric: tabular-nums; }}
+
+.cd-story {{ position: relative; margin-left: 8px; padding-left: 26px; border-left: 2px solid {GRID}; }}
+.cd-ev {{ position: relative; margin-bottom: 12px; }}
+.cd-ev .dot {{ position: absolute; left: -35px; top: 14px; width: 14px; height: 14px; border-radius: 50%;
+  border: 3px solid {BLUSH}; }}
+.cd-ev .box {{ background: #fff; border: 1px solid {GRID}; border-radius: 12px; padding: 10px 14px; }}
+.cd-ev .hd {{ display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: .78rem; color: {MUTED}; }}
+.cd-ev .tm {{ font-variant-numeric: tabular-nums; font-weight: 700; color: {INK}; }}
+.cd-ev .tt {{ font-weight: 600; color: {INK}; margin: 4px 0 4px; font-size: .92rem; }}
+.cd-tag {{ display: inline-block; background: {BLUSH}; border: 1px solid {GRID}; color: #6B2C3E; border-radius: 6px;
+  padding: 1px 7px; font-size: .74rem; margin: 2px 4px 0 0; font-family: ui-monospace, Menlo, Consolas, monospace; }}
+
+.cd-matrix {{ display: grid; grid-auto-flow: column; grid-auto-columns: minmax(122px, 1fr); gap: 8px; overflow-x: auto;
+  padding-bottom: 6px; }}
+.cd-col .h {{ background: {INK}; color: #fff; border-radius: 10px 10px 4px 4px; padding: 8px 8px; font-size: .74rem;
+  font-weight: 700; text-align: center; min-height: 48px; }}
+.cd-col.off .h {{ background: #E8D9DD; color: {MUTED}; }}
+.cd-col .h small {{ display: block; font-weight: 500; opacity: .8; }}
+.cd-tile {{ border-radius: 8px; padding: 7px 8px; margin-top: 6px; font-size: .74rem; line-height: 1.25; }}
+.cd-tile b {{ display: block; font-size: .78rem; }}
+.cd-tile.sep {{ background: #fff !important; color: {INK} !important; border: 1px dashed {NEUTRAL}; }}
+.cd-empty {{ margin-top: 6px; border: 1px dashed {GRID}; border-radius: 8px; height: 34px; }}
+
+.cd-legend {{ display: flex; gap: 14px; flex-wrap: wrap; font-size: .8rem; color: {INK}; margin: 4px 0 8px; }}
+.cd-legend span i {{ display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }}
+
+.cd-checks {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 18px; margin: 10px 0; }}
+.cd-check .l {{ display: flex; justify-content: space-between; font-size: .78rem; color: {MUTED}; }}
+.cd-check .l b {{ color: {INK}; }}
+.cd-check .m {{ height: 6px; background: {GRID}; border-radius: 3px; margin-top: 4px; overflow: hidden; }}
+.cd-check .m > div {{ height: 100%; border-radius: 3px; }}
+</style>"""
+
+
+def hero(title: str, subtitle: str, chips: list[str]) -> str:
+    return (f'<div class="cd-hero"><h1>{e(title)}</h1><p>{e(subtitle)}</p>'
+            + "".join(f'<span class="cd-chip">{e(c)}</span>' for c in chips) + "</div>")
+
+
+def stepper(steps: list[str], done: int) -> str:
+    out = []
+    for i, s in enumerate(steps):
+        bar = '<span class="bar"></span>' if i < len(steps) - 1 else ""
+        out.append(f'<div class="cd-step{" done" if i < done else ""}"><span class="n">{"✓" if i < done else i + 1}'
+                   f'</span>{e(s)}{bar}</div>')
+    return '<div class="cd-steps">' + "".join(out) + "</div>"
+
+
+def kpis(items: list[tuple]) -> str:
+    """items: (icon, label, value, sub)"""
+    return '<div class="cd-kpis">' + "".join(
+        f'<div class="cd-kpi"><span class="ic">{ic}</span><div class="lab">{e(lab)}</div>'
+        f'<div class="val">{e(str(val))}</div><div class="sub">{e(str(sub))}</div></div>'
+        for ic, lab, val, sub in items) + "</div>"
+
+
+def section(label: str) -> str:
+    return f'<div class="cd-sec">{e(label)}</div>'
+
+
+def sev_badge(sev: str) -> str:
+    return (f'<span class="cd-badge" style="background:{SEVERITY_COLORS[sev]};color:{SEV_TEXT[sev]}">'
+            f'{e(sev)}</span>')
+
+
+def verdict_card(h: dict | None, span: str) -> str:
+    if not h:
+        return '<div class="cd-card">No hypothesis was generated.</div>'
+    col, sym = VERDICT_STYLE.get(h["verdict"], (MUTED, "•"))
+    conf = float(h["final_confidence"])
+    narr = h.get("narrative", "")
+    narr = narr if len(narr) < 420 else narr[:420].rsplit(" ", 1)[0] + " …"
+    return (f'<div class="cd-card cd-verdict"><div><div class="big">{conf:.0%}</div>'
+            f'<div class="meter"><div style="width:{conf * 100:.0f}%"></div></div>'
+            f'<span class="cd-badge" style="background:{col};color:#fff">{sym} {e(h["verdict"])}</span></div>'
+            f'<div><div style="color:{MUTED};font-size:.78rem;font-weight:600;text-transform:uppercase;'
+            f'letter-spacing:.06em">Top hypothesis · {e(span)} · source: {e(str(h.get("source", "")))}</div>'
+            f'<div class="title">{e(h["title"])}</div><div class="narr">{e(narr)}</div></div></div>')
+
+
+def kill_chain(findings) -> str:
+    by = defaultdict(list)
+    for f in findings:
+        by[f.tactic].append(f)
+    cells = []
+    for s in STAGES:
+        fs = by.get(s)
+        if fs:
+            first = min(f.ts_start for f in fs)
+            cells.append(f'<div class="cd-stage on"><span class="ic">{TACTIC_ICON.get(s, "•")}</span>'
+                         f'<span class="nm">{e(s)}</span><span class="ct">{len(fs)}</span>'
+                         f'<span class="tm">{first:%H:%M:%S}</span></div>')
+        else:
+            cells.append(f'<div class="cd-stage"><span class="ic">{TACTIC_ICON.get(s, "•")}</span>'
+                         f'<span class="nm">{e(s)}</span><span class="tm">not observed</span></div>')
+    return '<div class="cd-chain">' + "".join(cells) + "</div>"
+
+
+def attack_story(findings, max_entities: int = 4) -> str:
+    rows = []
+    for f in sorted(findings, key=lambda f: (f.ts_start, f.id)):
+        ents = []
+        for k, v in list(f.labels.items())[:max_entities]:
+            ents.append(f'<span class="cd-tag">{KIND_ICON.get(k.split(":")[0], "")} {e(str(v)[:60])}</span>')
+        rows.append(
+            f'<div class="cd-ev"><span class="dot" style="background:{SEVERITY_COLORS[f.severity]}"></span>'
+            f'<div class="box"><div class="hd"><span class="tm">{f.ts_start:%H:%M:%S}</span>'
+            f'<span>{TACTIC_ICON.get(f.tactic, "")} {e(f.tactic)}</span><span>·</span>'
+            f'<span><code>{e(f.technique_id)}</code> {e(f.technique)}</span>{sev_badge(f.severity)}'
+            f'<span>conf {f.confidence:.0%}</span><span>· {e(f.agent)} · {e(f.id)}</span></div>'
+            f'<div class="tt">{e(f.title)}</div>{"".join(ents)}</div></div>')
+    return '<div class="cd-story">' + "".join(rows) + "</div>"
+
+
+def attack_matrix(findings, primary_ids: set[str]) -> str:
+    """ATT&CK-navigator style matrix: one column per tactic, one tile per detected technique."""
+    by = defaultdict(lambda: defaultdict(list))
+    for f in findings:
+        by[f.tactic][(f.technique_id, f.technique)].append(f)
+    cols = []
+    for s in STAGES:
+        techs = by.get(s, {})
+        n = sum(len(v) for v in techs.values())
+        head = (f'<div class="h">{TACTIC_ICON.get(s, "")} {e(s)}<small>{n} finding{"s" if n != 1 else ""}</small></div>')
+        tiles = []
+        for (tid, tname), fs in sorted(techs.items(), key=lambda kv: -max(SEVERITY_RANK[f.severity] for f in kv[1])):
+            sev = max((f.severity for f in fs), key=SEVERITY_RANK.get)
+            in_inc = any(f.id in primary_ids for f in fs)
+            tip = "&#10;".join(e(f"{f.id} {f.ts_start:%H:%M:%S} {f.title}") for f in fs[:8])
+            tiles.append(f'<div class="cd-tile{"" if in_inc else " sep"}" title="{tip}" '
+                         f'style="background:{SEVERITY_COLORS[sev]};color:{SEV_TEXT[sev]}">'
+                         f'<b>{e(tid)}</b>{e(tname)} · ×{len(fs)}</div>')
+        if not tiles:
+            tiles.append('<div class="cd-empty"></div>')
+        cols.append(f'<div class="cd-col{"" if techs else " off"}">{head}{"".join(tiles)}</div>')
+    return '<div class="cd-matrix">' + "".join(cols) + "</div>"
+
+
+def legend(items: list[tuple[str, str, str]]) -> str:
+    """items: (color, shape css: 'circle'|'square'|'diamond'|'triangle', label)"""
+    def sw(c, shape):
+        if shape == "circle":
+            return f'<i style="background:{c};border-radius:50%"></i>'
+        if shape == "diamond":
+            return f'<i style="background:{c};transform:rotate(45deg) scale(.8)"></i>'
+        if shape == "triangle":
+            return (f'<i style="width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;'
+                    f'border-bottom:12px solid {c}"></i>')
+        return f'<i style="background:{c};border-radius:2px"></i>'
+    return '<div class="cd-legend">' + "".join(f"<span>{sw(c, s)}{e(lab)}</span>" for c, s, lab in items) + "</div>"
+
+
+def severity_legend() -> str:
+    return legend([(SEVERITY_COLORS[s], "square", s) for s in SEV_ORDER])
+
+
+def check_meters(metrics: dict) -> str:
+    items = [("Stage coverage", metrics["stage_coverage"], True), ("Explains serious findings", metrics["explains_serious"], True),
+             ("Temporal order", metrics["temporal_consistency"], True), ("Inconsistency", metrics["inconsistency"], False)]
+    out = []
+    for lab, v, good_high in items:
+        v = float(v)
+        col = BURGUNDY if good_high else ("#B84A6C" if v > 0 else NEUTRAL)
+        out.append(f'<div class="cd-check"><div class="l">{e(lab)}<b>{v:.0%}</b></div>'
+                   f'<div class="m"><div style="width:{max(v, 0.02) * 100:.0f}%;background:{col}"></div></div></div>')
+    out.append(f'<div class="cd-check"><div class="l">Independent agents<b>{metrics["independent_agents"]}</b></div>'
+               f'<div class="m"><div style="width:{min(1, metrics["independent_agents"] / 4) * 100:.0f}%;'
+               f'background:{BURGUNDY}"></div></div></div>')
+    bad = metrics["invalid_citations"] + metrics.get("unknown_entities", 0)
+    out.append(f'<div class="cd-check"><div class="l">Invalid citations / unknown entities<b>{metrics["invalid_citations"]}'
+               f' / {metrics.get("unknown_entities", 0)}</b></div><div class="m"><div style="width:'
+               f'{100 if bad else 2}%;background:{"#4A0616" if bad else NEUTRAL}"></div></div></div>')
+    return '<div class="cd-checks">' + "".join(out) + "</div>"
+
+
+def pipeline_svg() -> str:
+    """Architecture diagram for the landing page."""
+    W, H = 1000, 250
+    box = lambda x, y, w, h, t, sub="", fill="#fff", stroke=BURGUNDY, tc=INK: (  # noqa: E731
+        f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="12" fill="{fill}" stroke="{stroke}" stroke-width="1.5"/>'
+        f'<text x="{x + w / 2}" y="{y + h / 2 - (6 if sub else -4)}" text-anchor="middle" font-size="13" '
+        f'font-weight="700" fill="{tc}">{t}</text>'
+        + (f'<text x="{x + w / 2}" y="{y + h / 2 + 12}" text-anchor="middle" font-size="10.5" fill="{MUTED if tc == INK else "#F7CAC9"}">{sub}</text>' if sub else ""))
+    arrow = lambda x1, y1, x2, y2: (f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{ROSE}" stroke-width="1.6" '  # noqa: E731
+                                    f'marker-end="url(#ah)"/>')
+    agents = [("Process", "exec · lineage · discovery"), ("File activity", "drop · chmod · delete"),
+              ("Network", "pivot · rare peers · volume"), ("System events", "memory · visibility gaps")]
+    parts = [f'<svg viewBox="0 0 {W} {H}" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Inter, -apple-system, sans-serif">',
+             f'<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">'
+             f'<path d="M0,0 L10,5 L0,10 z" fill="{ROSE}"/></marker></defs>',
+             box(10, 95, 120, 60, "Evidence logs", "CDM18 · gz · tar.gz", fill=BLUSH),
+             arrow(130, 125, 160, 125),
+             box(162, 95, 120, 60, "Orchestrator", "plan · delegate · trace", fill=BURGUNDY, tc="#fff")]
+    for i, (a, sub) in enumerate(agents):
+        y = 12 + i * 58
+        parts += [arrow(282, 125, 318, y + 24), box(320, y, 160, 48, a + " agent", sub)]
+        parts.append(arrow(480, y + 24, 520, 125))
+    parts += [box(522, 95, 130, 60, "Correlation", "provenance graph", fill=BLUSH), arrow(652, 125, 680, 125),
+              box(682, 70, 130, 50, "Hypothesis", "LLM or rules"), arrow(747, 120, 747, 140),
+              box(682, 140, 130, 50, "Critic", "verifies every claim"), arrow(812, 165, 846, 125),
+              box(848, 95, 140, 60, "Forensic report", "timeline · ATT&amp;CK · evidence", fill=BURGUNDY, tc="#fff"),
+              "</svg>"]
+    svg = "".join(parts)  # st.html sanitises inline SVG away, so embed it as an image
+    data = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+    return (f'<div class="cd-card"><img alt="CyberDetective architecture" style="width:100%;display:block" '
+            f'src="data:image/svg+xml;base64,{data}"/></div>')
+
+
+# ------------------------------------------------------------------ Altair charts
+def _base(chart: alt.Chart) -> alt.Chart:
+    return chart.configure_axis(gridColor=GRID, domainColor=NEUTRAL, tickColor=NEUTRAL, labelColor=MUTED,
+                                titleColor=MUTED, labelFont=FONT, titleFont=FONT, titleFontWeight=600) \
+        .configure_view(strokeWidth=0).configure_legend(labelColor=INK, titleColor=MUTED, labelFont=FONT,
+                                                         titleFont=FONT, orient="top", symbolSize=140,
+                                                         labelFontSize=12) \
+        .configure_title(font=FONT, color=INK, fontSize=14, fontWeight=600, anchor="start")
+
+
+def volume_chart(minute_hist: dict, band: tuple | None = None, height: int = 230) -> alt.Chart:
+    df = pd.DataFrame([{"time": pd.Timestamp(int(k) * 60, unit="s"), "events": v} for k, v in minute_hist.items()])
+    area = alt.Chart(df).mark_area(color=BURGUNDY, opacity=0.18, line={"color": BURGUNDY, "strokeWidth": 1.5}).encode(
+        x=alt.X("time:T", title=None, axis=alt.Axis(format="%m-%d %H:%M")),
+        y=alt.Y("events:Q", title="events / minute"),
+        tooltip=[alt.Tooltip("time:T", format="%Y-%m-%d %H:%M", title="minute (UTC)"),
+                 alt.Tooltip("events:Q", format=",")])
+    layers = [area]
+    if band:
+        bd = pd.DataFrame([{"start": band[0].tz_convert(None), "end": band[1].tz_convert(None),
+                            "label": "reconstructed incident"}])
+        layers.insert(0, alt.Chart(bd).mark_rect(color=ROSE, opacity=0.22).encode(
+            x="start:T", x2="end:T", tooltip=[alt.Tooltip("label:N", title=""),
+                                              alt.Tooltip("start:T", format="%H:%M:%S"),
+                                              alt.Tooltip("end:T", format="%H:%M:%S")]))
+        layers.append(alt.Chart(bd).mark_text(align="right", dx=-6, color=BURGUNDY, fontWeight=600,
+                                              fontSize=11).encode(x="start:T", y=alt.value(12), text="label:N"))
+    return _base(alt.layer(*layers).properties(height=height).interactive(bind_y=False))
+
+
+def bar_ranked(df: pd.DataFrame, cat: str, val: str, title: str, color: str = BURGUNDY, height: int | None = None,
+               fmt: str = ",", log: bool = False) -> alt.Chart:
+    enc = {"x2": alt.datum(1)} if log else {}  # log-scale bars must start at 1, not 0
+    ch = alt.Chart(df).mark_bar(color=color, cornerRadiusEnd=4, height={"band": 0.72}).encode(
+        x=alt.X(f"{val}:Q", title=None, scale=alt.Scale(type="log", domainMin=1) if log else alt.Undefined,
+                axis=alt.Axis(format="~s")), **enc,
+        y=alt.Y(f"{cat}:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220)),
+        tooltip=[alt.Tooltip(f"{cat}:N"), alt.Tooltip(f"{val}:Q", format=fmt)])
+    return _base(ch.properties(height=alt.Step(height or 24), title=title))
+
+
+def incident_scores_chart(scores: list[dict], top: int = 10) -> alt.Chart:
+    df = pd.DataFrame(scores[:top]).reset_index(drop=True)
+    df["rank"] = [f"#{i + 1}" for i in range(len(df))]
+    df["kind"] = ["reconstructed incident"] + ["separate activity"] * (len(df) - 1)
+    df["span"] = df["start"].astype(str).str[11:19] + "–" + df["end"].astype(str).str[11:19]
+    base = alt.Chart(df).encode(
+        y=alt.Y("rank:N", sort=list(df["rank"]), title=None),
+        x=alt.X("score:Q", title="chain-composition score"))
+    bars = base.mark_bar(cornerRadiusEnd=4, height={"band": 0.7}).encode(
+        color=alt.Color("kind:N", scale=alt.Scale(domain=["reconstructed incident", "separate activity"],
+                                                  range=[BURGUNDY, NEUTRAL]), legend=alt.Legend(title=None)),
+        tooltip=["rank", alt.Tooltip("score:Q", format=".1f"), "findings", "tactics", "agents", "chain_links",
+                 alt.Tooltip("span:N", title="time (UTC)")])
+    labels = base.transform_filter(alt.datum.rank == "#1").mark_text(align="left", dx=6, color=INK, fontWeight=700).encode(
+        text=alt.Text("score:Q", format=".1f"))
+    return _base((bars + labels).properties(height=alt.Step(28),
+                                             title="Candidate incidents ranked by chain composition"))
+
+
+def agent_severity_chart(findings) -> alt.Chart:
+    rows = Counter((f.agent, f.severity) for f in findings)
+    df = pd.DataFrame([{"agent": a, "severity": s, "findings": n, "order": SEVERITY_RANK[s]} for (a, s), n in rows.items()])
+    ch = alt.Chart(df).mark_bar(stroke=BLUSH, strokeWidth=2, height={"band": 0.65}).encode(
+        y=alt.Y("agent:N", title=None, sort=[a for a in AGENT_ORDER if a in set(df["agent"])],
+                axis=alt.Axis(labelLimit=240)),
+        x=alt.X("sum(findings):Q", title="findings", axis=alt.Axis(tickMinStep=1)),
+        color=alt.Color("severity:N", scale=alt.Scale(domain=SEV_ORDER, range=[SEVERITY_COLORS[s] for s in SEV_ORDER]),
+                        legend=None),  # an HTML legend (severity_legend) sits above the chart; it never clips
+        order=alt.Order("order:Q", sort="descending"),
+        tooltip=["agent", "severity", "findings"])
+    return _base(ch.properties(height=alt.Step(40), title="Findings by agent and severity"))
+
+
+def tactic_chart(findings) -> alt.Chart:
+    c = Counter(f.tactic for f in findings)
+    df = pd.DataFrame([{"tactic": t, "findings": c[t]} for t in STAGES if c.get(t)])
+    ch = alt.Chart(df).mark_bar(color=BURGUNDY, cornerRadiusEnd=4, height={"band": 0.65}).encode(
+        y=alt.Y("tactic:N", sort=list(df["tactic"]), title=None, axis=alt.Axis(labelLimit=240)),
+        x=alt.X("findings:Q", title="findings", axis=alt.Axis(tickMinStep=1)),
+        tooltip=["tactic", "findings"])
+    return _base(ch.properties(height=alt.Step(34), title="Findings per ATT&CK tactic (kill-chain order)"))
+
+
+def timeline_chart(findings, primary_ids: set[str], stage_order: list[str]) -> alt.Chart:
+    tl = pd.DataFrame([{"time": f.ts_start.tz_convert(None), "end": f.ts_end.tz_convert(None), "stage": f.tactic,
+                        "finding": f"{f.id} {f.title}", "technique": f"{f.technique_id} {f.technique}",
+                        "severity": f.severity, "confidence": f.confidence,
+                        "incident": "reconstructed" if f.id in primary_ids else "separate",
+                        "entities": ", ".join(dict.fromkeys(list(f.labels.values())[:4])),
+                        "evidence": len(f.evidence_ids)} for f in findings])
+    sel = alt.selection_point(fields=["severity"], bind="legend")
+    base = alt.Chart(tl).encode(y=alt.Y("stage:N", sort=stage_order, title=None, axis=alt.Axis(labelLimit=200)))
+    spans = base.mark_rule(strokeWidth=3, color=PINK, strokeCap="round").encode(x="time:T", x2="end:T")
+    dots = base.mark_point(filled=True, stroke="white", strokeWidth=2).encode(
+        x=alt.X("time:T", title="UTC", axis=alt.Axis(format="%m-%d %H:%M")),
+        size=alt.Size("confidence:Q", scale=alt.Scale(range=[90, 420]), legend=None),
+        color=alt.Color("severity:N", scale=alt.Scale(domain=SEV_ORDER, range=[SEVERITY_COLORS[s] for s in SEV_ORDER]),
+                        legend=alt.Legend(title="severity (click to filter)")),
+        shape=alt.Shape("incident:N", scale=alt.Scale(domain=["reconstructed", "separate"], range=["circle", "triangle"]),
+                        legend=alt.Legend(title=None)),
+        opacity=alt.condition(sel, alt.value(1), alt.value(0.15)),
+        tooltip=["finding", "technique", "stage", "severity", "confidence", "entities", "evidence",
+                 alt.Tooltip("time:T", format="%Y-%m-%d %H:%M:%S"), alt.Tooltip("end:T", format="%H:%M:%S")])
+    return _base((spans + dots.add_params(sel)).properties(height=alt.Step(46)).interactive(bind_y=False)), tl
+
+
+def process_lanes(store, findings, pad_min: int = 8) -> alt.Chart | None:
+    """Gantt of the processes named in the incident: lifetime (clipped to the incident ± pad) + finding markers."""
+    procs = {}
+    for f in findings:
+        for k, v in f.labels.items():
+            if k.startswith("proc:"):
+                procs.setdefault(k[5:], v)
+    if not procs:
+        return None
+    lo = min(f.ts_start for f in findings) - pd.Timedelta(minutes=pad_min)
+    hi = max(f.ts_end for f in findings) + pd.Timedelta(minutes=pad_min)
+    lanes, marks = [], []
+    for uuid, label in procs.items():
+        p = store.proc(uuid)
+        s = ts_of(p["first_ts"]) if p and p["first_ts"] else lo
+        t = ts_of(p["last_ts"]) if p and p["last_ts"] else hi
+        lanes.append({"process": label, "start": max(s, lo).tz_convert(None), "end": min(t, hi).tz_convert(None),
+                      "seen": f"{s:%Y-%m-%d %H:%M:%S} → {t:%H:%M:%S}", "events": p["n_events"] if p else None,
+                      "before": "yes" if s < lo else "no"})
+    for f in findings:
+        for k, v in f.labels.items():
+            if k.startswith("proc:"):
+                marks.append({"process": v, "time": f.ts_start.tz_convert(None), "severity": f.severity,
+                              "finding": f"{f.id} {f.title}", "technique": f.technique_id})
+    order = [d["process"] for d in sorted(lanes, key=lambda d: d["start"])]
+    L, M = pd.DataFrame(lanes), pd.DataFrame(marks)
+    y = alt.Y("process:N", sort=order, title=None, axis=alt.Axis(labelLimit=260))
+    bars = alt.Chart(L).mark_bar(color=PINK, cornerRadius=5, height=14).encode(
+        y=y, x=alt.X("start:T", title="UTC", axis=alt.Axis(format="%H:%M"), scale=alt.Scale(domain=[
+            lo.tz_convert(None), hi.tz_convert(None)])), x2="end:T",
+        tooltip=["process", alt.Tooltip("seen:N", title="lifetime in trace"),
+                 alt.Tooltip("events:Q", format=",", title="events"),
+                 alt.Tooltip("before:N", title="started before window")])
+    pts = alt.Chart(M).mark_point(filled=True, size=140, shape="diamond", stroke="white", strokeWidth=1.5).encode(
+        y=y, x="time:T",
+        color=alt.Color("severity:N", scale=alt.Scale(domain=SEV_ORDER, range=[SEVERITY_COLORS[s] for s in SEV_ORDER]),
+                        legend=alt.Legend(title="finding severity", symbolType="diamond")),
+        tooltip=["process", "finding", "technique", "severity", alt.Tooltip("time:T", format="%H:%M:%S")])
+    return _base((bars + pts).properties(height=alt.Step(36), title="Process activity lanes (incident ± "
+                                         f"{pad_min} min) — bar = process alive, ◆ = finding").interactive(bind_y=False))
+
+
+def hypotheses_chart(hyps: list[dict]) -> alt.Chart:
+    df = pd.DataFrame([{"hypothesis": f"H{i + 1}. " + (h["title"][:70] + ("…" if len(h["title"]) > 70 else "")),
+                        "final": h["final_confidence"], "stated": h["stated_confidence"],
+                        "evidence": h["evidence_score"], "verdict": h["verdict"]} for i, h in enumerate(hyps)])
+    y = alt.Y("hypothesis:N", sort=list(df["hypothesis"]), title=None, axis=alt.Axis(labelLimit=420))
+    bars = alt.Chart(df).mark_bar(cornerRadiusEnd=4, height={"band": 0.6}).encode(
+        y=y, x=alt.X("final:Q", title="confidence after critique", scale=alt.Scale(domain=[0, 1]),
+                     axis=alt.Axis(format="%")),
+        color=alt.Color("verdict:N", scale=alt.Scale(domain=list(VERDICT_STYLE), range=[v[0] for v in VERDICT_STYLE.values()]),
+                        legend=alt.Legend(title="verdict")),
+        tooltip=["hypothesis", "verdict", alt.Tooltip("final:Q", format=".0%", title="final"),
+                 alt.Tooltip("stated:Q", format=".0%", title="stated by generator"),
+                 alt.Tooltip("evidence:Q", format=".0%", title="evidence score")])
+    ticks = alt.Chart(df).mark_tick(color=INK, thickness=2, size=22).encode(
+        y=y, x="stated:Q", tooltip=[alt.Tooltip("stated:Q", format=".0%", title="stated by generator")])
+    return _base((bars + ticks).properties(height=alt.Step(48),
+                                            title="Hypotheses — bar: confidence after critique · tick: generator's own claim"))
+
+
+def eval_chart(entity_level: dict) -> alt.Chart:
+    rows = []
+    for k, v in entity_level.items():
+        for m, key in (("precision", "precision"), ("recall", "recall"), ("F1", "f1")):
+            if isinstance(v.get(key), (int, float)):
+                rows.append({"set": k.replace("_", " "), "metric": m, "value": v[key]})
+    df = pd.DataFrame(rows)
+    ch = alt.Chart(df).mark_bar(cornerRadiusEnd=3, stroke=BLUSH, strokeWidth=2).encode(
+        x=alt.X("set:N", title=None, sort=list(dict.fromkeys(df["set"])), axis=alt.Axis(labelAngle=0)),
+        xOffset=alt.XOffset("metric:N", sort=["precision", "recall", "F1"]),
+        y=alt.Y("value:Q", title=None, scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%")),
+        color=alt.Color("metric:N", sort=["precision", "recall", "F1"],
+                        scale=alt.Scale(domain=["precision", "recall", "F1"], range=["#A3264B", "#2F6FA8", "#C17A12"]),
+                        legend=alt.Legend(title=None)),
+        tooltip=["set", "metric", alt.Tooltip("value:Q", format=".3f")])
+    return _base(ch.properties(height=320, title="Entity-level precision / recall / F1 vs official IoCs"))

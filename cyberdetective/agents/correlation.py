@@ -18,7 +18,7 @@ from ..models import STAGE_RANK, Finding, ts_of
 from . import scoring
 from .context import LIB_HINTS, NOISY_PATHS, Context
 
-SEVERITY_COLORS = {"low": "#E9C6CE", "medium": "#D98BA0", "high": "#A8324F", "critical": "#5C0A1E"}
+SEVERITY_COLORS = {"low": "#D68A9E", "medium": "#B84A6C", "high": "#86193A", "critical": "#4A0616"}  # CVD-checked ramp
 FLOW_EVENTS = ("EVENT_SENDTO", "EVENT_RECVFROM", "EVENT_SENDMSG", "EVENT_RECVMSG", "EVENT_READ", "EVENT_WRITE")
 
 

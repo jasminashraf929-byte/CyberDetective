@@ -86,10 +86,25 @@ no starting point is given — the logs are indexed, the agents look for suspici
   choose **Path on this computer** and paste the file or folder path.
 * The time-window filter is optional and off by default.
 
-Tabs: **Log overview** · **Investigation** (incident, entry point, incident ranking, agent trace) · **Timeline**
-(interactive) · **Provenance graph** (processes/files/flows, or finding-level attack path) · **Findings & evidence**
-(raw CDM records + event UUIDs per finding) · **Hypotheses & critique** · **Evaluation** · **Report** (Markdown,
-HTML and JSON downloads).
+Tabs:
+
+* **Investigation**: verdict card with confidence, KPI tiles, kill-chain strip of the 13 ATT&CK tactics, entry point,
+  an attack story (every finding in time order with its entities), affected entities, findings by agent and severity,
+  and the candidate-incident ranking chart.
+* **Log overview**: log statistics, event volume per minute with the incident shaded, event types, busiest processes,
+  remote addresses, record types.
+* **Timeline**: interactive stage timeline plus process activity lanes (each involved process's lifetime, with its
+  findings marked).
+* **ATT&CK matrix**: navigator-style matrix, one column per tactic and one tile per detected technique, coloured by
+  severity.
+* **Provenance graph**: processes, files, flows and remote IPs, or the finding-level attack path.
+* **Findings & evidence**: each finding with its raw CDM records and event UUIDs.
+* **Hypotheses**: confidence chart plus the critic's checks per hypothesis.
+* **Evaluation**: metric tiles and a precision/recall/F1 chart.
+* **Report**: Markdown, HTML and JSON downloads.
+
+Chart colours (the burgundy severity ramp and the agent palette) were checked for colour-vision-deficiency separation
+against the page background. All visual components live in `cyberdetective/viz.py`.
 
 ### Headless
 
