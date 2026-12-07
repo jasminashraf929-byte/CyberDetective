@@ -155,7 +155,7 @@ def build_report(result: dict, llm=None) -> str:
               f"{h['metrics']['explains_serious']:.0%}, independent agents {h['metrics']['independent_agents']}, temporal "
               f"consistency {h['metrics']['temporal_consistency']:.0%}, inconsistency {h['metrics']['inconsistency']:.0%}, "
               f"invalid citations {h['metrics']['invalid_citations']}, unknown entities {h['metrics'].get('unknown_entities', 0)}"]
-        L += [f"- ⚠️ {fl}" for fl in h["flags"]]
+        L += [f"- **Flag:** {fl}" for fl in h["flags"]]
         L += [f"- **Critic:** {h.get('critique', '')}"]
         if h.get("next_evidence"):
             L.append(f"- **Collect next:** {'; '.join(h['next_evidence'])}")

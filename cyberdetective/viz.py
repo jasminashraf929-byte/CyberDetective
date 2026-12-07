@@ -16,6 +16,8 @@ from collections import Counter, defaultdict
 import altair as alt
 import pandas as pd
 
+from .icons import css as icon_css
+from .icons import icon
 from .models import SEVERITY_RANK, STAGES, ts_of
 
 BURGUNDY, ROSE, PINK, BLUSH, INK, MUTED = "#800020", "#B84A6C", "#F7CAC9", "#FFF5F6", "#3B0A1B", "#8A6670"
@@ -26,14 +28,15 @@ SEVERITY_COLORS = {"low": "#D68A9E", "medium": "#B84A6C", "high": "#86193A", "cr
 SEV_TEXT = {"low": INK, "medium": "#FFFFFF", "high": "#FFFFFF", "critical": "#FFFFFF"}
 AGENT_ORDER = ["ProcessAgent", "FileActivityAgent", "NetworkAgent", "SystemEventsAgent", "ThreatIntelAgent"]
 AGENT_COLORS = dict(zip(AGENT_ORDER, ["#A3264B", "#2F6FA8", "#C17A12", "#0F9483", "#7550A8"]))
-VERDICT_STYLE = {"Supported": ("#4A0616", "●"), "Plausible": ("#B84A6C", "◐"), "Weak": ("#8A6670", "○"),
-                 "Contradicted": ("#5A5A5A", "⊘")}
-TACTIC_ICON = {
-    "Reconnaissance": "🔭", "Initial Access": "🚪", "Execution": "⚙️", "Persistence": "📌",
-    "Privilege Escalation": "⬆️", "Defense Evasion": "🥷", "Credential Access": "🔑", "Discovery": "🧭",
-    "Lateral Movement": "↔️", "Collection": "🗂️", "Command and Control": "📡", "Exfiltration": "📤", "Impact": "💥",
+VERDICT_STYLE = {"Supported": ("#4A0616", "check-circle"), "Plausible": ("#B84A6C", "alert-circle"),
+                 "Weak": ("#8A6670", "minus-circle"), "Contradicted": ("#5A5A5A", "x-circle")}
+TACTIC_ICON = {  # icon names from icons.py
+    "Reconnaissance": "eye", "Initial Access": "log-in", "Execution": "terminal", "Persistence": "anchor",
+    "Privilege Escalation": "arrow-up", "Defense Evasion": "eye-off", "Credential Access": "key",
+    "Discovery": "compass", "Lateral Movement": "repeat", "Collection": "folder", "Command and Control": "radio",
+    "Exfiltration": "upload", "Impact": "zap",
 }
-KIND_ICON = {"proc": "⚙️", "file": "📄", "ip": "🌐", "net": "🔌"}
+KIND_ICON = {"proc": "process", "file": "file", "ip": "globe", "net": "link"}
 e = html.escape
 
 
@@ -57,7 +60,7 @@ code {{ color: {BURGUNDY}; }}
   box-shadow: 0 8px 24px rgba(128,0,32,.18); }}
 .cd-hero:after {{ content: ""; position: absolute; right: -60px; top: -60px; width: 260px; height: 260px;
   border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.18), rgba(255,255,255,0) 70%); }}
-.cd-hero h1 {{ color: #fff; margin: 0; font-size: 2.1rem; font-weight: 800; }}
+.cd-hero h1 {{ color: #fff; margin: 0; font-size: 2.1rem; font-weight: 800; display: flex; align-items: center; gap: 12px; }}
 .cd-hero p {{ margin: 6px 0 12px; opacity: .92; max-width: 900px; }}
 .cd-chip {{ display: inline-block; background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.35);
   color: #fff; border-radius: 999px; padding: 3px 11px; margin: 0 6px 4px 0; font-size: .78rem; }}
@@ -78,7 +81,7 @@ code {{ color: {BURGUNDY}; }}
 .cd-kpi .lab {{ color: {MUTED}; font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }}
 .cd-kpi .val {{ white-space: nowrap; color: {INK}; font-size: 1.4rem; font-weight: 700; line-height: 1.25; margin-top: 2px; }}
 .cd-kpi .sub {{ color: {MUTED}; font-size: .76rem; }}
-.cd-kpi .ic {{ float: right; font-size: 1.2rem; opacity: .85; }}
+.cd-kpi .ic {{ float: right; font-size: 1.15rem; color: {BURGUNDY}; opacity: .75; }}
 
 .cd-card {{ background: #fff; border: 1px solid {GRID}; border-radius: 16px; padding: 16px 20px; margin-bottom: 14px;
   box-shadow: 0 1px 3px rgba(128,0,32,.06); }}
@@ -90,17 +93,22 @@ code {{ color: {BURGUNDY}; }}
 .cd-verdict .big {{ font-size: 3rem; font-weight: 800; color: {BURGUNDY}; line-height: 1; }}
 .cd-verdict .meter {{ height: 6px; background: {GRID}; border-radius: 3px; margin: 8px 0 4px; overflow: hidden; }}
 .cd-verdict .meter > div {{ height: 100%; background: {BURGUNDY}; border-radius: 3px; }}
-.cd-badge {{ display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: .74rem; font-weight: 600; }}
+.cd-badge {{ display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 2px 10px;
+  font-size: .74rem; font-weight: 600; }}
+.cd-card h4 .cdi, .cd-sec .cdi {{ margin-right: 6px; color: {BURGUNDY}; }}
+.cd-tag .cdi {{ margin-right: 4px; opacity: .8; }}
+.cd-ev .hd .cdi {{ color: {BURGUNDY}; margin-right: 3px; }}
+.cd-col .h .cdi {{ display: block; margin: 0 auto 3px; font-size: 1.05rem; }}
 .cd-verdict .title {{ font-size: 1.15rem; font-weight: 700; color: {INK}; margin: 4px 0 6px; }}
 .cd-verdict .narr {{ color: #5A3440; font-size: .9rem; line-height: 1.45; }}
 
 .cd-chain {{ display: flex; gap: 6px; overflow-x: auto; padding: 4px 0 8px; }}
 .cd-stage {{ min-width: 0; flex: 1 1 0; border-radius: 12px; padding: 9px 4px; border: 1px dashed {NEUTRAL};
   background: rgba(255,255,255,.55); color: {NEUTRAL}; text-align: center; font-size: .68rem; line-height: 1.2; }}
-.cd-stage .ic {{ font-size: 1.25rem; display: block; filter: grayscale(1); opacity: .5; }}
+.cd-stage .ic {{ font-size: 1.3rem; display: block; margin: 0 auto 3px; opacity: .6; }}
 .cd-stage .nm {{ font-weight: 600; display: block; margin-top: 2px; }}
 .cd-stage.on {{ border: 1px solid {BURGUNDY}; background: #fff; color: {INK}; box-shadow: 0 2px 6px rgba(128,0,32,.12); }}
-.cd-stage.on .ic {{ filter: none; opacity: 1; }}
+.cd-stage.on .ic {{ color: {BURGUNDY}; opacity: 1; }}
 .cd-stage .ct {{ display: inline-block; margin-top: 5px; background: {BURGUNDY}; color: #fff; border-radius: 999px;
   padding: 1px 8px; font-weight: 700; }}
 .cd-stage .tm {{ display: block; color: {MUTED}; margin-top: 3px; font-variant-numeric: tabular-nums; }}
@@ -135,11 +143,11 @@ code {{ color: {BURGUNDY}; }}
 .cd-check .l b {{ color: {INK}; }}
 .cd-check .m {{ height: 6px; background: {GRID}; border-radius: 3px; margin-top: 4px; overflow: hidden; }}
 .cd-check .m > div {{ height: 100%; border-radius: 3px; }}
-</style>"""
+""" + icon_css() + "\n</style>"
 
 
-def hero(title: str, subtitle: str, chips: list[str]) -> str:
-    return (f'<div class="cd-hero"><h1>{e(title)}</h1><p>{e(subtitle)}</p>'
+def hero(title: str, subtitle: str, chips: list[str], icon_name: str = "logo") -> str:
+    return (f'<div class="cd-hero"><h1>{icon(icon_name)}{e(title)}</h1><p>{e(subtitle)}</p>'
             + "".join(f'<span class="cd-chip">{e(c)}</span>' for c in chips) + "</div>")
 
 
@@ -147,21 +155,25 @@ def stepper(steps: list[str], done: int) -> str:
     out = []
     for i, s in enumerate(steps):
         bar = '<span class="bar"></span>' if i < len(steps) - 1 else ""
-        out.append(f'<div class="cd-step{" done" if i < done else ""}"><span class="n">{"✓" if i < done else i + 1}'
+        out.append(f'<div class="cd-step{" done" if i < done else ""}"><span class="n">{icon("check") if i < done else i + 1}'
                    f'</span>{e(s)}{bar}</div>')
     return '<div class="cd-steps">' + "".join(out) + "</div>"
 
 
 def kpis(items: list[tuple]) -> str:
-    """items: (icon, label, value, sub)"""
+    """items: (icon name, label, value, sub)"""
     return '<div class="cd-kpis">' + "".join(
-        f'<div class="cd-kpi"><span class="ic">{ic}</span><div class="lab">{e(lab)}</div>'
+        f'<div class="cd-kpi">{icon(ic, "ic")}<div class="lab">{e(lab)}</div>'
         f'<div class="val">{e(str(val))}</div><div class="sub">{e(str(sub))}</div></div>'
         for ic, lab, val, sub in items) + "</div>"
 
 
-def section(label: str) -> str:
-    return f'<div class="cd-sec">{e(label)}</div>'
+def section(label: str, icon_name: str = "") -> str:
+    return f'<div class="cd-sec">{icon(icon_name)}{e(label)}</div>'
+
+
+def tag(icon_name: str, text: str) -> str:
+    return f'<span class="cd-tag">{icon(icon_name)}{e(text)}</span>'
 
 
 def sev_badge(sev: str) -> str:
@@ -172,13 +184,13 @@ def sev_badge(sev: str) -> str:
 def verdict_card(h: dict | None, span: str) -> str:
     if not h:
         return '<div class="cd-card">No hypothesis was generated.</div>'
-    col, sym = VERDICT_STYLE.get(h["verdict"], (MUTED, "•"))
+    col, sym = VERDICT_STYLE.get(h["verdict"], (MUTED, "alert-circle"))
     conf = float(h["final_confidence"])
     narr = h.get("narrative", "")
     narr = narr if len(narr) < 420 else narr[:420].rsplit(" ", 1)[0] + " …"
     return (f'<div class="cd-card cd-verdict"><div><div class="big">{conf:.0%}</div>'
             f'<div class="meter"><div style="width:{conf * 100:.0f}%"></div></div>'
-            f'<span class="cd-badge" style="background:{col};color:#fff">{sym} {e(h["verdict"])}</span></div>'
+            f'<span class="cd-badge" style="background:{col};color:#fff">{icon(sym)}{e(h["verdict"])}</span></div>'
             f'<div><div style="color:{MUTED};font-size:.78rem;font-weight:600;text-transform:uppercase;'
             f'letter-spacing:.06em">Top hypothesis · {e(span)} · source: {e(str(h.get("source", "")))}</div>'
             f'<div class="title">{e(h["title"])}</div><div class="narr">{e(narr)}</div></div></div>')
@@ -193,11 +205,11 @@ def kill_chain(findings) -> str:
         fs = by.get(s)
         if fs:
             first = min(f.ts_start for f in fs)
-            cells.append(f'<div class="cd-stage on"><span class="ic">{TACTIC_ICON.get(s, "•")}</span>'
+            cells.append(f'<div class="cd-stage on">{icon(TACTIC_ICON.get(s, ""), "ic")}'
                          f'<span class="nm">{e(s)}</span><span class="ct">{len(fs)}</span>'
                          f'<span class="tm">{first:%H:%M:%S}</span></div>')
         else:
-            cells.append(f'<div class="cd-stage"><span class="ic">{TACTIC_ICON.get(s, "•")}</span>'
+            cells.append(f'<div class="cd-stage">{icon(TACTIC_ICON.get(s, ""), "ic")}'
                          f'<span class="nm">{e(s)}</span><span class="tm">not observed</span></div>')
     return '<div class="cd-chain">' + "".join(cells) + "</div>"
 
@@ -207,11 +219,11 @@ def attack_story(findings, max_entities: int = 4) -> str:
     for f in sorted(findings, key=lambda f: (f.ts_start, f.id)):
         ents = []
         for k, v in list(f.labels.items())[:max_entities]:
-            ents.append(f'<span class="cd-tag">{KIND_ICON.get(k.split(":")[0], "")} {e(str(v)[:60])}</span>')
+            ents.append(tag(KIND_ICON.get(k.split(":")[0], ""), str(v)[:60]))
         rows.append(
             f'<div class="cd-ev"><span class="dot" style="background:{SEVERITY_COLORS[f.severity]}"></span>'
             f'<div class="box"><div class="hd"><span class="tm">{f.ts_start:%H:%M:%S}</span>'
-            f'<span>{TACTIC_ICON.get(f.tactic, "")} {e(f.tactic)}</span><span>·</span>'
+            f'<span>{icon(TACTIC_ICON.get(f.tactic, ""))}{e(f.tactic)}</span><span>·</span>'
             f'<span><code>{e(f.technique_id)}</code> {e(f.technique)}</span>{sev_badge(f.severity)}'
             f'<span>conf {f.confidence:.0%}</span><span>· {e(f.agent)} · {e(f.id)}</span></div>'
             f'<div class="tt">{e(f.title)}</div>{"".join(ents)}</div></div>')
@@ -227,7 +239,7 @@ def attack_matrix(findings, primary_ids: set[str]) -> str:
     for s in STAGES:
         techs = by.get(s, {})
         n = sum(len(v) for v in techs.values())
-        head = (f'<div class="h">{TACTIC_ICON.get(s, "")} {e(s)}<small>{n} finding{"s" if n != 1 else ""}</small></div>')
+        head = (f'<div class="h">{icon(TACTIC_ICON.get(s, ""))}{e(s)}<small>{n} finding{"s" if n != 1 else ""}</small></div>')
         tiles = []
         for (tid, tname), fs in sorted(techs.items(), key=lambda kv: -max(SEVERITY_RANK[f.severity] for f in kv[1])):
             sev = max((f.severity for f in fs), key=SEVERITY_RANK.get)
@@ -458,7 +470,7 @@ def process_lanes(store, findings, pad_min: int = 8) -> alt.Chart | None:
                         legend=alt.Legend(title="finding severity", symbolType="diamond")),
         tooltip=["process", "finding", "technique", "severity", alt.Tooltip("time:T", format="%H:%M:%S")])
     return _base((bars + pts).properties(height=alt.Step(36), title="Process activity lanes (incident ± "
-                                         f"{pad_min} min) — bar = process alive, ◆ = finding").interactive(bind_y=False))
+                                         f"{pad_min} min) — bar = process alive, diamond = finding").interactive(bind_y=False))
 
 
 def hypotheses_chart(hyps: list[dict]) -> alt.Chart:
