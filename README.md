@@ -106,6 +106,10 @@ Tabs:
 Chart colours (the burgundy severity ramp and the agent palette) were checked for colour-vision-deficiency separation
 against the page background. All visual components live in `cyberdetective/viz.py`.
 
+### Quick test
+
+`samples/cadets_e3_0406_1445-1609.json.gz` (11 MB) is a real slice of `.json.2` covering the attack window. Upload it and press **Start investigation**; `samples/README.md` lists the output you should get (incident 3:20:12 PM → 4:08:46 PM UTC, 11 findings, Supported 86%), and `tests/test_sample_expected.py` checks it. `scripts/make_sample.py` cuts such a slice from any CADETS file by time.
+
 ### Headless
 
 ```bash
@@ -193,6 +197,8 @@ cyberdetective/mitre.py         ATT&CK technique table
 ground_truth/                   official ground truth (evaluation only) + report PDF + third-party node labels
 scripts/investigate.py          headless CLI
 scripts/build_notebook.py       regenerates the dev notebook
+scripts/make_sample.py          cuts a small test log out of a large CADETS file
+samples/                        test log + its expected output
 tests/                          pytest suite, 3 MB CADETS slice, mock Ollama server
 cache/                          parsed stores (safe to delete; rebuilt on next load)
 _backup/                        zip of the previous Windows-event-log version

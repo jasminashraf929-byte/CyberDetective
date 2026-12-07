@@ -1,0 +1,57 @@
+"""The sample log in samples/ must produce the output documented in samples/README.md (rule-based engine)."""
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from cyberdetective.models import dt12, t12
+
+SAMPLE = Path(__file__).resolve().parent.parent / "samples" / "cadets_e3_0406_1445-1609.json.gz"
+pytestmark = pytest.mark.skipif(not SAMPLE.exists(), reason="sample log not present")
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory):
+    from cyberdetective.cdm.parse import build_store
+    from cyberdetective.cdm.source import expand
+    from cyberdetective.orchestrator import Orchestrator
+    store = build_store(expand([SAMPLE]), tmp_path_factory.mktemp("db") / "sample.db")
+    return store, Orchestrator(None).run(store)
+
+
+def test_reconstructed_incident(run):
+    _, r = run
+    c = r["correlation"]
+    primary = c["primary"]
+    assert len(r["findings"]) == 19
+    assert len(primary) == 11
+    assert c["sequence"] == ["Initial Access", "Command and Control", "Execution", "Privilege Escalation",
+                             "Defense Evasion", "Discovery"]
+    lo, hi = min(f.ts_start for f in primary), max(f.ts_end for f in primary)
+    assert f"{dt12(lo)} → {t12(hi)}" == "2018-04-06 3:20:12 PM → 4:08:46 PM"
+    assert sorted(f.technique_id for f in primary) == sorted(
+        ["T1190", "T1071.001", "T1106", "T1105", "T1068", "T1620", "T1071.001", "T1070.004", "T1087.001",
+         "T1036.005", "T1105"])
+    entities = set().union(*(f.labels.values() for f in primary))
+    for name in ["/tmp/vUgefal", "/var/log/devc", "/etc/passwd", "139.123.0.113", "200.36.109.214",
+                 "61.167.39.128", "78.205.235.65", "81.49.200.166"]:
+        assert any(name in str(v) for v in entities), name
+
+
+def test_hypotheses(run):
+    _, r = run
+    verdicts = [(h["verdict"], round(h["final_confidence"], 2)) for h in r["hypotheses"]]
+    assert verdicts[0] == ("Supported", 0.86)
+    assert [v for v, _ in verdicts] == ["Supported", "Plausible", "Weak"]
+
+
+def test_evaluation(run):
+    from cyberdetective.evaluate import evaluate
+    store, r = run
+    ev = evaluate(r, store=store)
+    assert round(ev["entity_level"]["all"]["f1"], 2) == 0.78
+    assert round(ev["entity_level"]["all_observable"]["f1"], 2) == 0.86
+    assert ev["node_level"]["recall"] == 1.0
+    assert round(ev["stage_order_kendall_tau"], 2) == 0.87
+    assert ev["window"]["fraction_of_findings_inside"] == 1.0
+    assert pd.Timestamp(ev["window"]["incident_start"]) < pd.Timestamp("2018-04-06 15:21", tz="UTC")
