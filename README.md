@@ -56,8 +56,18 @@ The pipeline is complete without an LLM — hypotheses then come from the rule-b
 To use a local model install [Ollama](https://ollama.com), then:
 
 ```bash
-ollama pull qwen2.5:7b      # any instruction model works; 7B+ recommended
+ollama pull qwen2.5:3b      # default; any instruction model works
 ```
+
+Measured on the sample log (RTX 3050 Ti 4 GB, i7-12650H, 16 GB RAM):
+
+| Model | Hypothesis | Critic | Report | Whole run |
+|---|---|---|---|---|
+| `qwen2.5:3b` (2.6 GB, fits in VRAM) | 15–22 s | 9–10 s | 6–10 s | about 40 s |
+| `qwen2.5:7b` (5.6 GB, 60 % on CPU) | 127 s | 29 s | 20 s | about 3 min |
+
+A 7B model is worth it only if it fits entirely in GPU memory (8 GB or more). Each LLM call has a
+180 s timeout, after which that step falls back to the rule-based engine.
 
 Ollama listens on `http://localhost:11434`; the sidebar's **Test connection** button checks it. An
 OpenAI-compatible endpoint (base URL + key + model) can be selected instead.
@@ -115,7 +125,7 @@ against the page background. All visual components live in `cyberdetective/viz.p
 
 ```bash
 python scripts/investigate.py /path/to/ta1-cadets-e3-official.json.2 --evaluate        # rules only
-python scripts/investigate.py /path/to/file.json.2 --llm ollama --model qwen2.5:7b      # with a local LLM
+python scripts/investigate.py /path/to/file.json.2 --llm ollama --model qwen2.5:3b      # with a local LLM
 ```
 
 Writes `reports/cyberdetective_report.{md,html}`, `cyberdetective_findings.json` and, with `--evaluate`,

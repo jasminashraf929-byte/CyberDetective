@@ -119,7 +119,7 @@ with st.sidebar:
         llm_cfg: dict = {"backend": "none"}
         if backend == "ollama":
             llm_cfg = {"backend": "ollama", "host": st.text_input("Ollama host", "http://localhost:11434"),
-                       "model": st.text_input("Model", "qwen2.5:7b", help="Any pulled model; 7B+ recommended")}
+                       "model": st.text_input("Model", "qwen2.5:3b", help="Any pulled model. qwen2.5:3b fits a 4 GB GPU (≈1 min per run); qwen2.5:7b is slower unless it fits in VRAM")}
         elif backend == "openai":
             llm_cfg = {"backend": "openai", "base_url": st.text_input("Base URL", "https://api.openai.com/v1"),
                        "api_key": st.text_input("API key", type="password"),
@@ -329,7 +329,10 @@ with T[0]:
                                  fmt=".2f"))
         st.dataframe(pd.DataFrame(result["trace"]), hide_index=True, width="stretch", height=320)
         for c in result.get("llm_calls", []):
-            st.markdown(f"**LLM call — {c['agent']} ({c['model']})**")
+            st.markdown(f"**LLM call — {c['agent']} ({c['model']})** · {c.get('seconds', '?')} s"
+                        + (f" · {c.get('prompt_tokens')} prompt / {c.get('output_tokens')} output tokens"
+                           if c.get("output_tokens") else "")
+                        + (f" · failed: {c['error']}" if c.get("error") else ""))
             st.code(c["prompt"], language="json")
             st.code(c["response"], language="json")
 

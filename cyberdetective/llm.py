@@ -1,6 +1,6 @@
 """LLM clients with one interface: available() and chat_json(system, user, agent).
 
-    Ollama (default, local):   ollama pull qwen2.5:7b ; ollama serve   → http://localhost:11434
+    Ollama (default, local):   ollama pull qwen2.5:3b ; ollama serve   → http://localhost:11434
     OpenAI-compatible:         any /v1/chat/completions endpoint (OpenAI, Groq, OpenRouter, vLLM, LM Studio…)
 
 The LLM only ever sees findings that agents already tied to evidence IDs, never raw
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 import requests
 
@@ -26,14 +27,16 @@ class _Base:
     def label(self) -> str:
         return f"{self.kind} · {self.model}"
 
-    def _record(self, agent, user, content):
-        self.calls.append({"agent": agent, "model": self.model, "prompt": user[:6000], "response": content[:6000]})
+    def _record(self, agent, user, content, seconds: float, error: str = "", **stats):
+        """One entry per call: wall-clock seconds, token counts when the server reports them, and any error."""
+        self.calls.append({"agent": agent, "model": self.model, "seconds": round(seconds, 1), "error": error,
+                           **stats, "prompt": user[:6000], "response": content[:6000]})
 
 
 class OllamaClient(_Base):
     kind = "Ollama"
 
-    def __init__(self, model: str = "qwen2.5:7b", host: str = "http://localhost:11434",
+    def __init__(self, model: str = "qwen2.5:3b", host: str = "http://localhost:11434",
                  temperature: float = 0.2, timeout: int = 180, num_ctx: int = 16384):
         super().__init__(model, temperature, timeout)
         self.host, self.num_ctx = host.rstrip("/"), num_ctx
@@ -52,11 +55,23 @@ class OllamaClient(_Base):
     def chat_json(self, system: str, user: str, agent: str = "") -> dict:
         payload = {"model": self.model, "stream": False, "format": "json",
                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-                   "options": {"temperature": self.temperature, "num_ctx": self.num_ctx}}
-        r = requests.post(f"{self.host}/api/chat", json=payload, timeout=self.timeout)
-        r.raise_for_status()
-        content = r.json()["message"]["content"]
-        self._record(agent, user, content)
+                   "options": {"temperature": self.temperature, "num_ctx": self.num_ctx, "seed": 7}}
+        t0 = time.perf_counter()
+        try:
+            r = requests.post(f"{self.host}/api/chat", json=payload, timeout=self.timeout)
+            r.raise_for_status()
+            body = r.json()
+        except Exception as e:  # noqa: BLE001
+            self._record(agent, user, "", time.perf_counter() - t0, error=f"{e.__class__.__name__}: {str(e)[:120]}")
+            raise
+        content = body["message"]["content"]
+        ns = 1e9
+        self._record(agent, user, content, time.perf_counter() - t0,
+                     load_s=round(body.get("load_duration", 0) / ns, 1),
+                     prompt_tokens=body.get("prompt_eval_count", 0),
+                     prompt_s=round(body.get("prompt_eval_duration", 0) / ns, 1),
+                     output_tokens=body.get("eval_count", 0),
+                     output_s=round(body.get("eval_duration", 0) / ns, 1))
         return parse_json(content)
 
 
@@ -85,6 +100,7 @@ class OpenAICompatClient(_Base):
         payload = {"model": self.model, "temperature": self.temperature,
                    "response_format": {"type": "json_object"},
                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        t0 = time.perf_counter()
         r = requests.post(f"{self.base_url}/chat/completions", json=payload, headers=self._headers(),
                           timeout=self.timeout)
         if r.status_code == 400 and "response_format" in r.text:   # some servers lack JSON mode
@@ -92,8 +108,11 @@ class OpenAICompatClient(_Base):
             r = requests.post(f"{self.base_url}/chat/completions", json=payload, headers=self._headers(),
                               timeout=self.timeout)
         r.raise_for_status()
-        content = r.json()["choices"][0]["message"]["content"]
-        self._record(agent, user, content)
+        body = r.json()
+        content = body["choices"][0]["message"]["content"]
+        usage = body.get("usage") or {}
+        self._record(agent, user, content, time.perf_counter() - t0,
+                     prompt_tokens=usage.get("prompt_tokens", 0), output_tokens=usage.get("completion_tokens", 0))
         return parse_json(content)
 
 
@@ -102,7 +121,7 @@ def make_llm(cfg: dict | None):
     cfg = cfg or {}
     b = cfg.get("backend", "ollama")
     if b == "ollama":
-        return OllamaClient(model=cfg.get("model") or "qwen2.5:7b", host=cfg.get("host") or "http://localhost:11434")
+        return OllamaClient(model=cfg.get("model") or "qwen2.5:3b", host=cfg.get("host") or "http://localhost:11434")
     if b == "openai":
         return OpenAICompatClient(model=cfg.get("model") or "gpt-4o-mini",
                                   base_url=cfg.get("base_url") or "https://api.openai.com/v1",

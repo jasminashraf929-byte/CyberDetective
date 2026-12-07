@@ -117,6 +117,8 @@ class Orchestrator:
         hyp = HypothesisAgent(llm)
         self._log(cb, self.name, hyp.name, f"Generate competing hypotheses for {len(corr['primary'])} correlated findings")
         hyps = hyp.run(corr)
+        self.timings["HypothesisAgent"] = round(time.time() - t, 1)
+        t = time.time()
         for n in hyp.notes:
             self._log(cb, hyp.name, self.name, n)
         critic = CriticAgent(llm, store)
@@ -124,7 +126,7 @@ class Orchestrator:
         hyps = critic.run(hyps, corr)
         for n in critic.notes:
             self._log(cb, critic.name, self.name, n)
-        self.timings["Reasoning"] = round(time.time() - t, 1)
+        self.timings["CriticAgent"] = round(time.time() - t, 1)
 
         # original CDM records behind every primary finding (+ a sample for the others)
         want = [e for f in corr["primary"] for e in f.evidence_ids[:8]]

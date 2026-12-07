@@ -214,8 +214,12 @@ def build_report(result: dict, llm=None) -> str:
             L += [f"**Event `{e}`**{note}", "", "```json", (rec.get("raw") or "")[:2500], "```", ""]
     calls = result.get("llm_calls") or []
     L += ["## Appendix B — LLM usage", ""]
-    L += [f"- {len(calls)} call(s): " + ", ".join(f"{c['agent']} ({c['model']})" for c in calls)] if calls else \
-         ["- None (rule-based fallback)."]
+    if calls:
+        L += ["| Agent | Model | Seconds | Prompt tokens | Output tokens | Result |", "|---|---|---|---|---|---|"]
+        L += [f"| {c['agent']} | {c['model']} | {c.get('seconds', '')} | {c.get('prompt_tokens', '')} | "
+              f"{c.get('output_tokens', '')} | {('failed: ' + c['error']) if c.get('error') else 'ok'} |" for c in calls]
+    else:
+        L += ["- None (rule-based fallback)."]
     return "\n".join(L)
 
 

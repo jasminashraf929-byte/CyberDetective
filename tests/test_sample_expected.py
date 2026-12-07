@@ -55,3 +55,22 @@ def test_evaluation(run):
     assert round(ev["stage_order_kendall_tau"], 2) == 0.87
     assert ev["window"]["fraction_of_findings_inside"] == 1.0
     assert pd.Timestamp(ev["window"]["incident_start"]) < pd.Timestamp("2018-04-06 15:21", tz="UTC")
+
+
+def test_critic_rejects_benign_label_on_malicious_evidence(run):
+    """A small LLM once labelled the whole chain 'Software Update / Admin Activity' and cited every finding.
+    Citing serious malicious findings must count against a benign or 'failed attempt' hypothesis, not for it."""
+    from cyberdetective.agents.reasoning import CriticAgent
+    _, r = run
+    corr = r["correlation"]
+    ids = [f.id for f in corr["primary"]]
+    seq = corr["sequence"]
+    critic = CriticAgent()
+    for title in ("Software Update / Admin Activity", "Failed or Contained Exploitation Attempt"):
+        h = critic.verify({"title": title, "narrative": "", "attack_path": ids, "supporting_findings": ids,
+                           "stages": seq, "confidence": 0.8}, corr)
+        assert h["verdict"] in ("Weak", "Contradicted"), (title, h["verdict"], h["final_confidence"])
+        assert h["flags"][0].startswith("INCONSISTENT")
+    full = critic.verify({"title": "Multi-stage intrusion", "narrative": "", "attack_path": ids,
+                          "supporting_findings": ids, "stages": seq, "confidence": 0.8}, corr)
+    assert full["verdict"] == "Supported"

@@ -17,9 +17,12 @@ reconstructs intrusions on a Linux/FreeBSD host from kernel provenance (DARPA CD
 processes, files, network flows). You receive findings produced by specialist agents. Each finding
 has an ID like F-003 and is already backed by original CDM event records.
 
-Produce 2-3 COMPETING hypotheses that explain the findings. At least one must be a
-non-malicious or reduced-scope alternative (e.g. software update / admin activity, a failed or
-contained exploitation attempt) so the critic can test it.
+Produce 2-3 COMPETING hypotheses that explain the findings. The first must be the most complete
+malicious explanation the evidence allows. At least one other must be a non-malicious or
+reduced-scope alternative (e.g. software update / admin activity, a failed or contained
+exploitation attempt) so the critic can test it. An alternative cites as supporting_findings only
+the findings it can genuinely explain, and lists every finding it cannot explain (for a benign
+alternative: the high/critical ones) in contradicting_findings.
 
 Rules:
 - Cite ONLY finding IDs that appear in the input. Never invent IDs, processes, files or IPs.
@@ -161,6 +164,27 @@ class CriticAgent:
                 bad.append(p)
         return sorted(bad)
 
+    # what a hypothesis claims about scope, read from its title (generic wording, no IoCs)
+    _BENIGN = re.compile(r"\b(benign|legitimate|legit|admin\w*|software[- ]update|update|upgrade|maintenance|routine|"
+                         r"false[- ]positive|authori[sz]ed|non-malicious|normal (?:use|activity|operation))\b", re.I)
+    _MALICIOUS = re.compile(r"\b(intrusion|attack\w*|compromise\w*|backdoor\w*|malware|(?<!non-)malicious|exploit\w*|"
+                            r"breach\w*|payload)\b", re.I)
+    _CONTAINED = re.compile(r"\b(fail(?:ed|ure)?|contained|containment|unsuccessful|blocked|thwarted|abort(?:ed)?|"
+                            r"attempt(?:ed)?|no post-exploitation)\b", re.I)
+    # tactics that only happen once an intrusion has progressed past the initial contact
+    _POST_EXPLOIT = {"Execution", "Persistence", "Privilege Escalation", "Defense Evasion", "Credential Access",
+                     "Discovery", "Lateral Movement", "Collection", "Exfiltration", "Impact"}
+
+    @classmethod
+    def scope_of(cls, h: dict) -> str:
+        """'benign', 'contained' or 'full' — what the hypothesis says happened."""
+        title = str(h.get("title", ""))
+        if cls._BENIGN.search(title) and not cls._MALICIOUS.search(title):
+            return "benign"
+        if cls._CONTAINED.search(title):
+            return "contained"
+        return "full"
+
     @staticmethod
     def _as_list(v) -> list:
         if v is None:
@@ -181,6 +205,13 @@ class CriticAgent:
         by_id = {f.id: f for f in primary}
         flags = []
         cited = list(dict.fromkeys((h.get("supporting_findings") or []) + (h.get("attack_path") or [])))
+        # a tactic name where a finding ID belongs is a format slip, not invented evidence
+        stage_names = {s.lower(): s for s in STAGE_RANK}
+        misplaced = [i for i in cited if i not in by_id and i.lower() in stage_names]
+        if misplaced:
+            flags.append("Format: lists tactic names where finding IDs belong (ignored): " + ", ".join(misplaced))
+            h["stages"] = list(dict.fromkeys(h["stages"] + [stage_names[i.lower()] for i in misplaced]))
+            cited = [i for i in cited if i not in misplaced]
         invalid = [i for i in cited if i not in by_id]
         valid = [i for i in cited if i in by_id]
         if invalid:
@@ -204,14 +235,38 @@ class CriticAgent:
         if inversions:
             flags.append(f"Attack path has {inversions} step(s) that occur before the step they supposedly follow")
 
-        # explanatory power: serious findings the hypothesis leaves unexplained
+        # a finding cannot both support and contradict the same hypothesis
+        own_contra = set(h["contradicting_findings"])
+        if own_contra & set(h["supporting_findings"]):
+            flags.append("Lists the same findings as supporting and contradicting: "
+                         + ", ".join(sorted(own_contra & set(h["supporting_findings"]))))
+            h["supporting_findings"] = [i for i in h["supporting_findings"] if i not in own_contra]
+
+        # scope consistency: citing a finding is not the same as explaining it. A benign explanation cannot
+        # account for high-severity malicious behaviour, and a "failed / contained" one cannot account for
+        # serious post-exploitation activity — such citations count against the hypothesis, not for it.
+        scope = self.scope_of(h)
         serious = [f for f in primary if SEVERITY_RANK[f.severity] >= 3]
-        explained = [f for f in serious if f.id in h["supporting_findings"]]
-        unexplained = [f for f in serious if f.id not in h["supporting_findings"]]
+        if scope == "benign":
+            conflicting = [f for f in serious if f.id in h["supporting_findings"] and f.confidence >= 0.7]
+            why = "claims benign activity, but cites high/critical malicious findings it cannot account for"
+        elif scope == "contained":
+            conflicting = [f for f in serious if f.id in h["supporting_findings"] and f.tactic in self._POST_EXPLOIT
+                           and f.confidence >= 0.7]
+            why = "claims the intrusion failed or was contained, but cites serious post-exploitation activity"
+        else:
+            conflicting = []
+        if conflicting:
+            flags.insert(0, f"INCONSISTENT: {why}: " + ", ".join(f"{f.id} ({f.technique_id})" for f in conflicting[:6]))
+        conflict_ids = {f.id for f in conflicting}
+
+        # explanatory power: serious findings the hypothesis leaves unexplained
+        explained = [f for f in serious if f.id in h["supporting_findings"] and f.id not in conflict_ids]
+        unexplained = [f for f in serious if f.id not in h["supporting_findings"] or f.id in conflict_ids]
         explain_ratio = len(explained) / len(serious) if serious else 1
-        if unexplained:
+        if unexplained and len(conflicting) < len(unexplained):
             flags.append("Leaves high/critical findings unexplained: "
-                         + ", ".join(f"{f.id} ({f.technique_id})" for f in unexplained[:6]))
+                         + ", ".join([f"{f.id} ({f.technique_id})" for f in unexplained if f.id not in conflict_ids][:6]))
 
         # evidence diversity: independent agents / log types agreeing
         agents = {by_id[i].agent for i in h["supporting_findings"]}
@@ -252,15 +307,16 @@ class CriticAgent:
         final = round((0.4 * stated + 0.6 * evidence_score) * (1 - inconsistency), 2)
         if invalid or unknown:  # fabricated evidence is a credibility hit, not a rounding error
             final = round(max(0.0, final - min(0.3, 0.1 * (len(invalid) + len(unknown)))), 2)
-        if decisive:
+        if decisive or conflicting:  # its own cited evidence contradicts what it claims happened
             final = min(final, 0.3)
-        verdict = ("Contradicted" if decisive else "Supported" if final >= 0.65
+        verdict = ("Contradicted" if decisive or conflicting else "Supported" if final >= 0.65
                    else "Plausible" if final >= 0.4 else "Weak")
         h.update({
             "stated_confidence": stated, "evidence_score": round(evidence_score, 2),
             "final_confidence": final, "verdict": verdict, "flags": flags,
             "metrics": {"stage_coverage": round(coverage, 2), "explains_serious": round(explain_ratio, 2),
                         "independent_agents": len(agents), "temporal_consistency": round(temporal_ok, 2),
+                        "scope": scope, "scope_conflicts": len(conflicting),
                         "inconsistency": round(inconsistency, 2),
                         "invalid_citations": len(invalid), "unknown_entities": len(unknown)},
         })

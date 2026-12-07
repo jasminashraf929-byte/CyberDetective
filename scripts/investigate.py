@@ -1,6 +1,6 @@
 """Headless investigation (no UI): parse → agents → correlate → reason → report [→ evaluate].
 
-    python scripts/investigate.py PATH [PATH ...] [--out reports] [--llm none|ollama] [--model qwen2.5:7b]
+    python scripts/investigate.py PATH [PATH ...] [--out reports] [--llm none|ollama] [--model qwen2.5:3b]
                                   [--window "2018-04-06 00:00" "2018-04-07 00:00"] [--evaluate]
 
 PATH may be a CDM file (.json, .json.N, .gz, .tar.gz) or a folder of them.
@@ -29,7 +29,7 @@ def main() -> None:
     ap.add_argument("paths", nargs="+")
     ap.add_argument("--out", default=str(ROOT / "reports"))
     ap.add_argument("--llm", default="none", choices=["none", "ollama", "openai"])
-    ap.add_argument("--model", default="qwen2.5:7b")
+    ap.add_argument("--model", default="qwen2.5:3b")
     ap.add_argument("--host", default="http://localhost:11434", help="Ollama host or OpenAI-compatible base URL (key from $OPENAI_API_KEY)")
     ap.add_argument("--window", nargs=2, metavar=("START", "END"), help="optional UTC time window")
     ap.add_argument("--evaluate", action="store_true", help="score the result against ground_truth/ afterwards")
@@ -60,6 +60,12 @@ def main() -> None:
         h = result["hypotheses"][0]
         print(f"top hypothesis: {h['verdict']} {h['final_confidence']:.2f} — {h['title']}")
     print(f"reports written to {out}")
+    print("step timings (s): " + ", ".join(f"{k} {v}" for k, v in result["timings"].items()))
+    for c in result.get("llm_calls", []):
+        print(f"  LLM {c['agent']:16} {c.get('seconds', '?'):>6} s  load {c.get('load_s', '-')} s  "
+              f"prompt {c.get('prompt_tokens', '-')} tok / {c.get('prompt_s', '-')} s  "
+              f"output {c.get('output_tokens', '-')} tok / {c.get('output_s', '-')} s"
+              + (f"  FAILED {c['error']}" if c.get("error") else ""))
 
     if a.evaluate:
         from cyberdetective.evaluate import evaluate, load_truth
