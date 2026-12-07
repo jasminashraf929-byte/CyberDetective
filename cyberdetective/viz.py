@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import html
+import json
 from collections import Counter, defaultdict
 
 import altair as alt
@@ -199,9 +200,14 @@ div[data-testid="stMetric"] {{ background: #fff; border: 1px solid {GRID}; borde
 .cd-verdict .title {{ font-size: 1.15rem; font-weight: 700; color: {INK}; margin: 4px 0 6px; }}
 .cd-verdict .narr {{ color: #5A3440; font-size: .9rem; line-height: 1.45; }}
 
-.cd-chain {{ display: flex; gap: 6px; overflow-x: auto; padding: 4px 0 8px; }}
-.cd-stage {{ min-width: 0; flex: 1 1 0; border-radius: 12px; padding: 9px 4px; border: 1px dashed {NEUTRAL};
-  background: rgba(255,255,255,.55); color: {NEUTRAL}; text-align: center; font-size: .68rem; line-height: 1.2; }}
+.cd-chainwrap {{ container-type: inline-size; }}
+.cd-chain {{ display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; padding: 4px 0 8px; }}
+@container (min-width: 1500px) {{ .cd-chain {{ grid-template-columns: repeat(13, minmax(0, 1fr)); }} }}
+@container (max-width: 860px) {{ .cd-chain {{ grid-template-columns: repeat(5, minmax(0, 1fr)); }} }}
+@container (max-width: 520px) {{ .cd-chain {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }} }}
+.cd-stage {{ min-width: 0; border-radius: 12px; padding: 10px 6px; border: 1px dashed {NEUTRAL};
+  background: rgba(255,255,255,.55); color: {NEUTRAL}; text-align: center; font-size: .74rem; line-height: 1.25;
+  overflow-wrap: break-word; hyphens: auto; }}
 .cd-stage .ic {{ font-size: 1.3rem; display: block; margin: 0 auto 3px; opacity: .6; }}
 .cd-stage .nm {{ font-weight: 600; display: block; margin-top: 2px; }}
 .cd-stage.on {{ border: 1px solid {BURGUNDY}; background: #fff; color: {INK}; box-shadow: 0 2px 6px rgba(128,0,32,.12); }}
@@ -232,6 +238,16 @@ div[data-testid="stMetric"] {{ background: #fff; border: 1px solid {GRID}; borde
 .cd-tile.sep {{ background: #fff !important; color: {INK} !important; border: 1px dashed {NEUTRAL}; }}
 .cd-empty {{ margin-top: 6px; border: 1px dashed {GRID}; border-radius: 8px; height: 34px; }}
 
+.cd-tlist {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 8px 14px;
+  margin: 2px 0 18px; font-family: {FONT}; }}
+.cd-tlist .it {{ display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid {GRID};
+  border-radius: 12px; padding: 8px 12px; }}
+.cd-tlist .no {{ flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid; display: flex;
+  align-items: center; justify-content: center; font-size: .78rem; font-weight: 700; }}
+.cd-tlist .hd {{ font-size: .74rem; color: {MUTED}; }}
+.cd-tlist .hd b {{ color: {INK}; font-variant-numeric: tabular-nums; }}
+.cd-tlist .hd .cdi {{ margin: 0 3px 0 1px; }}
+.cd-tlist .tt {{ font-size: .86rem; color: {INK}; font-weight: 600; line-height: 1.3; margin-top: 1px; }}
 .cd-legend {{ display: flex; gap: 14px; flex-wrap: wrap; font-size: .8rem; color: {INK}; margin: 4px 0 8px; }}
 .cd-legend span i {{ display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }}
 
@@ -323,7 +339,7 @@ def kill_chain(findings) -> str:
         else:
             cells.append(f'<div class="cd-stage">{icon(TACTIC_ICON.get(s, ""), "ic")}'
                          f'<span class="nm">{e(s)}</span><span class="tm">not observed</span></div>')
-    return '<div class="cd-chain">' + "".join(cells) + "</div>"
+    return '<div class="cd-chainwrap"><div class="cd-chain">' + "".join(cells) + "</div></div>"
 
 
 def attack_story(findings, max_entities: int = 4) -> str:
@@ -370,7 +386,8 @@ def legend(items: list[tuple[str, str, str]]) -> str:
     """items: (color, shape css: 'circle'|'square'|'diamond'|'triangle', label)"""
     def sw(c, shape):
         if shape == "circle":
-            return f'<i style="background:{c};border-radius:50%"></i>'
+            ring = f";box-shadow:inset 0 0 0 2px {ROSE}" if c.upper() == "#FFFFFF" else ""
+            return f'<i style="background:{c};border-radius:50%{ring}"></i>'
         if shape == "diamond":
             return f'<i style="background:{c};transform:rotate(45deg) scale(.8)"></i>'
         if shape == "triangle":
@@ -522,69 +539,247 @@ def tactic_chart(findings) -> alt.Chart:
     return _base(ch.properties(height=alt.Step(34), title="Findings per ATT&CK tactic (kill-chain order)"))
 
 
-def timeline_chart(findings, primary_ids: set[str], stage_order: list[str]) -> alt.Chart:
-    tl = pd.DataFrame([{"time": f.ts_start.tz_convert(None), "end": f.ts_end.tz_convert(None), "stage": f.tactic,
-                        "finding": f"{f.id} {f.title}", "technique": f"{f.technique_id} {f.technique}",
-                        "severity": f.severity, "confidence": f.confidence,
-                        "incident": "reconstructed" if f.id in primary_ids else "separate",
-                        "entities": ", ".join(dict.fromkeys(list(f.labels.values())[:4])),
-                        "evidence": len(f.evidence_ids)} for f in findings])
-    sel = alt.selection_point(fields=["severity"], bind="legend")
-    base = alt.Chart(tl).encode(y=alt.Y("stage:N", sort=stage_order, title=None, axis=alt.Axis(labelLimit=200)))
-    spans = base.mark_rule(strokeWidth=3, color=PINK, strokeCap="round").encode(x="time:T", x2="end:T")
-    dots = base.mark_point(filled=True, stroke="white", strokeWidth=2).encode(
-        x=alt.X("time:T", title="UTC", axis=alt.Axis(format="%b %d, %-I:%M %p", labelOverlap=True)),
-        size=alt.Size("confidence:Q", scale=alt.Scale(range=[90, 420]), legend=None),
-        color=alt.Color("severity:N", scale=alt.Scale(domain=SEV_ORDER, range=[SEVERITY_COLORS[s] for s in SEV_ORDER]),
-                        legend=alt.Legend(title="severity (click to filter)")),
-        shape=alt.Shape("incident:N", scale=alt.Scale(domain=["reconstructed", "separate"], range=["circle", "triangle"]),
-                        legend=alt.Legend(title=None)),
-        opacity=alt.condition(sel, alt.value(1), alt.value(0.15)),
-        tooltip=["finding", "technique", "stage", "severity", "confidence", "entities", "evidence",
-                 alt.Tooltip("time:T", format="%Y-%m-%d %-I:%M:%S %p"), alt.Tooltip("end:T", format="%-I:%M:%S %p")])
-    return _base((spans + dots.add_params(sel)).properties(height=alt.Step(46)).interactive(bind_y=False)), tl
+SEV_SCALE = alt.Scale(domain=SEV_ORDER, range=[SEVERITY_COLORS[s] for s in SEV_ORDER])
 
 
-def process_lanes(store, findings, pad_min: int = 8) -> alt.Chart | None:
-    """Gantt of the processes named in the incident: lifetime (clipped to the incident ± pad) + finding markers."""
-    procs = {}
+def chrono_numbers(findings) -> dict[str, int]:
+    """1, 2, 3 … in time order: the same numbers label a finding in every timeline view."""
+    return {f.id: i + 1 for i, f in enumerate(sorted(findings, key=lambda f: (f.ts_start, f.id)))}
+
+
+def _naive(ts) -> pd.Timestamp:
+    t = pd.Timestamp(ts)
+    return t.tz_convert(None) if t.tzinfo else t
+
+
+def _padded(lo, hi, frac: float = 0.05, min_minutes: int = 10):
+    span = max(hi - lo, pd.Timedelta(minutes=min_minutes))
+    return lo - span * frac, hi + span * frac
+
+
+def _time_x(field: str, lo, hi) -> alt.X:
+    """Time axis: date once in the title, 12-hour clock on the ticks (dates on the ticks only across midnight)."""
+    lo, hi = _naive(lo), _naive(hi)
+    same_day = lo.date() == hi.date()
+    title = f"Time (UTC) · {lo:%A, %B} {lo.day}, {lo.year}" if same_day else "Time (UTC)"
+    return alt.X(field, title=title, scale=alt.Scale(domain=[lo, hi]),
+                 axis=alt.Axis(format="%-I:%M %p" if same_day else "%b %d, %-I:%M %p", labelOverlap=True,
+                               tickCount=8, gridDash=[2, 3], domain=False, ticks=False, labelPadding=8,
+                               titlePadding=12, labelFontSize=11.5))
+
+
+LANE_PX = 64  # height of one swimlane
+
+
+def _lane_y(order: list[str], field: str = "y") -> alt.Y:
+    """Numeric lane axis (0 = top lane) labelled with the lane names: exact control over where every mark sits."""
+    return alt.Y(f"{field}:Q", title=None, scale=alt.Scale(domain=[len(order) - 0.5, -0.5], nice=False, zero=False),
+                 axis=alt.Axis(values=list(range(len(order))), labelExpr=f"{json.dumps(order)}[datum.value]",
+                               grid=False, domain=False, ticks=False, labelFontSize=12.5, labelColor=INK,
+                               labelFontWeight=600, labelPadding=12, labelLimit=260, labelBaseline="middle"))
+
+
+def _lane_bands(order: list[str]) -> alt.Chart:
+    # literal colours (scale=None) so the bands never share a colour scale with the severity marks
+    rows = [{"y0": i - 0.5, "y1": i + 0.5, "fill": BLUSH if i % 2 == 0 else "#FFFFFF"} for i in range(len(order))]
+    return alt.Chart(pd.DataFrame(rows)).mark_rect().encode(
+        y=_lane_y(order, "y0"), y2="y1:Q", fill=alt.Fill("fill:N", scale=None))
+
+
+def _dodge(df: pd.DataFrame, span: pd.Timedelta, offsets=(0.0, -0.33, 0.33), plot_px: int = 440) -> list[float]:
+    """Lane-relative offsets so dots close in time on the same lane do not cover each other. Two dots may share a
+    row only if they are at least (their radii + 4 px) apart, assuming a plot about `plot_px` wide."""
+    per_px = span / plot_px
+    diam = (df["size"] / 3.1416) ** 0.5 * 2
+    dy = [0.0] * len(df)
+    for _, grp in df.reset_index(drop=True).groupby("lane", sort=False):
+        last: dict[float, tuple] = {}
+        for i in grp["time"].sort_values().index:
+            t, d = df["time"].iloc[i], diam.iloc[i]
+            free = [o for o in offsets if o not in last or t - last[o][0] >= per_px * ((last[o][1] + d) / 2 + 4)]
+            o = free[0] if free else min(offsets, key=lambda o: last[o][0])
+            last[o], dy[i] = (t, d), o
+    return dy
+
+
+def _numbered_dots(df: pd.DataFrame, tooltip: list, y: alt.Y) -> alt.LayerChart:
+    """Severity-coloured dots carrying their time-order number; hollow = separate activity."""
+    rec = alt.datum.incident == "reconstructed"
+    base = alt.Chart(df).encode(x="time:T", y=y)
+    dots = base.mark_point(shape="circle", filled=True, strokeWidth=2, opacity=1).encode(
+        size=alt.Size("size:Q", scale=None),
+        fill=alt.condition(rec, alt.Fill("severity:N", scale=SEV_SCALE, legend=None), alt.value("#FFFFFF")),
+        stroke=alt.condition(rec, alt.value("#FFFFFF"), alt.Stroke("severity:N", scale=SEV_SCALE, legend=None)),
+        tooltip=tooltip)
+    nums = base.mark_text(fontSize=10, fontWeight=700, baseline="middle", align="center").encode(
+        text="n:N", color=alt.Color("ink:N", scale=None), tooltip=tooltip)
+    return dots + nums
+
+
+def _num_label(ns: list[int]) -> str:
+    ns = sorted(ns)
+    if len(ns) == 1:
+        return str(ns[0])
+    if ns[-1] - ns[0] == len(ns) - 1:
+        return f"{ns[0]}–{ns[-1]}"
+    return ",".join(map(str, ns)) if len(ns) <= 3 else f"{ns[0]}…{ns[-1]}"
+
+
+def _num_frame(findings, nums: dict, primary_ids: set[str], lane_of,
+               merge: pd.Timedelta = pd.Timedelta(seconds=1)) -> pd.DataFrame:
+    """One row per dot. Findings on the same lane that start within `merge` of each other share one dot,
+    labelled e.g. '5–7' (details in its tooltip and in the numbered list)."""
+    per_lane: dict[str, list] = defaultdict(list)
     for f in findings:
+        for lane in lane_of(f):
+            per_lane[lane].append(f)
+    groups = []
+    for lane, fs in per_lane.items():
+        cur: list = []
+        for f in sorted(fs, key=lambda f: (f.ts_start, nums[f.id])):
+            if cur and f.ts_start - cur[0].ts_start > merge:
+                groups.append((lane, cur))
+                cur = []
+            cur.append(f)
+        groups.append((lane, cur))
+    rows = []
+    for lane, fs in groups:
+        fs = sorted(fs, key=lambda f: nums[f.id])
+        sev = max((f.severity for f in fs), key=SEVERITY_RANK.get)
+        rec = any(f.id in primary_ids for f in fs)
+        label = _num_label([nums[f.id] for f in fs])
+        diameter = max(21.0, 5.4 * len(label) + 8)         # circle grows to fit its label
+        rows.append({"lane": lane, "time": _naive(min(f.ts_start for f in fs)),
+                     "end": max(_naive(f.ts_end) for f in fs), "n": label, "size": round(3.1416 * (diameter / 2) ** 2),
+                     "finding": " | ".join(f"{f.id} {f.title}" for f in fs),
+                     "stage": ", ".join(dict.fromkeys(f.tactic for f in fs)),
+                     "technique": ", ".join(dict.fromkeys(f"{f.technique_id} {f.technique}" for f in fs)),
+                     "severity": sev, "confidence": max(f.confidence for f in fs),
+                     "incident": "reconstructed" if rec else "separate",
+                     "ink": "#FFFFFF" if rec and sev != "low" else INK,
+                     "entities": ", ".join(dict.fromkeys(v for f in fs for v in list(f.labels.values())[:4]))[:300],
+                     "evidence": sum(len(f.evidence_ids) for f in fs)})
+    return pd.DataFrame(rows)
+
+
+def _titled(chart, title: str, subtitle: list[str], n_lanes: int):
+    # Streamlit fits the whole chart (title, subtitle, axis) into `height`, so add that chrome on top of the lanes
+    return _base(chart.properties(height=n_lanes * LANE_PX + 112 + 16 * len(subtitle), title=alt.TitleParams(
+        title, subtitle=subtitle, subtitleColor=MUTED, subtitleFontSize=12, subtitlePadding=6)).interactive(bind_y=False))
+
+
+def timeline_chart(findings, primary_ids: set[str], stage_order: list[str], nums: dict | None = None):
+    """Swimlane per ATT&CK stage; each finding is a numbered dot (time order), its duration a soft bar."""
+    nums = nums or chrono_numbers(findings)
+    lo, hi = _padded(min(_naive(f.ts_start) for f in findings), max(_naive(f.ts_end) for f in findings))
+    df = _num_frame(findings, nums, primary_ids, lambda f: [f.tactic], merge=(hi - lo) * 0.012)
+    order = [s for s in stage_order if s in set(df["lane"])]
+    idx = {s: i for i, s in enumerate(order)}
+    df["y"] = [idx[l] + d for l, d in zip(df["lane"], _dodge(df, hi - lo))]
+    y = _lane_y(order)
+    long = df[df["end"] - df["time"] > (hi - lo) * 0.004]
+    spans = alt.Chart(long).mark_rule(strokeWidth=8, strokeCap="round", opacity=0.3).encode(
+        x=_time_x("time:T", lo, hi), x2="end:T", y=y, color=alt.Color("severity:N", scale=SEV_SCALE, legend=None))
+    tip = [alt.Tooltip("n:N", title="#"), "finding", "stage", "technique", "severity",
+           alt.Tooltip("confidence:Q", format=".0%"), "entities", alt.Tooltip("evidence:Q", title="evidence records"),
+           alt.Tooltip("time:T", format="%Y-%m-%d %-I:%M:%S %p", title="start (UTC)"),
+           alt.Tooltip("end:T", format="%-I:%M:%S %p", title="end (UTC)")]
+    anchor = alt.Chart(df).mark_point(opacity=0).encode(x=_time_x("time:T", lo, hi), y=y)
+    chart = _titled(alt.layer(_lane_bands(order), anchor, spans, _numbered_dots(df, tip, y)),
+                    "Attack timeline by stage",
+                    ["Each dot is one finding, numbered in time order (key below). Colour = severity; "
+                     "soft bar = how long it lasted.", "Scroll to zoom, drag to pan, double-click to reset."],
+                    len(order))
+    return chart, df.drop(columns=["y", "ink"])
+
+
+def timeline_list(findings, nums: dict, primary_ids: set[str]) -> str:
+    """The key to the numbered dots: one line per finding, in time order."""
+    items = []
+    for f in sorted(findings, key=lambda f: nums[f.id]):
+        rec = f.id in primary_ids
+        sev = SEVERITY_COLORS[f.severity]
+        badge = (f"background:{sev};color:{SEV_TEXT[f.severity]};border-color:{sev}" if rec
+                 else f"background:#fff;color:{INK};border-color:{sev}")
+        items.append(f'<div class="it"><span class="no" style="{badge}">{nums[f.id]}</span><div>'
+                     f'<div class="hd"><b>{t12(f.ts_start)}</b> · {icon(TACTIC_ICON.get(f.tactic, ""))}{e(f.tactic)}'
+                     f' · <code>{e(f.technique_id)}</code>{"" if rec else " · separate activity"}</div>'
+                     f'<div class="tt">{e(f.title)}</div></div></div>')
+    return '<div class="cd-tlist">' + "".join(items) + "</div>"
+
+
+def process_lanes(store, findings, nums: dict | None = None, primary_ids: set[str] | None = None,
+                  pad_min: int = 6) -> alt.Chart | None:
+    """One lane per process in the incident: lifetime bar, key system-call ticks, numbered finding dots,
+    dashed parent → child links, and the incident window shaded."""
+    nums = nums or chrono_numbers(findings)
+    primary_ids = primary_ids if primary_ids is not None else {f.id for f in findings}
+    procs: dict[str, str] = {}
+    for f in sorted(findings, key=lambda f: f.ts_start):
         for k, v in f.labels.items():
             if k.startswith("proc:"):
                 procs.setdefault(k[5:], v)
     if not procs:
         return None
-    lo = min(f.ts_start for f in findings) - pd.Timedelta(minutes=pad_min)
-    hi = max(f.ts_end for f in findings) + pd.Timedelta(minutes=pad_min)
-    lanes, marks = [], []
-    for uuid, label in procs.items():
-        p = store.proc(uuid)
-        s = ts_of(p["first_ts"]) if p and p["first_ts"] else lo
-        t = ts_of(p["last_ts"]) if p and p["last_ts"] else hi
-        lanes.append({"process": label, "start": max(s, lo).tz_convert(None), "end": min(t, hi).tz_convert(None),
-                      "seen": f"{dt12(s)} → {t12(t)}", "events": p["n_events"] if p else None,
-                      "before": "yes" if s < lo else "no"})
-    for f in findings:
-        for k, v in f.labels.items():
-            if k.startswith("proc:"):
-                marks.append({"process": v, "time": f.ts_start.tz_convert(None), "severity": f.severity,
-                              "finding": f"{f.id} {f.title}", "technique": f.technique_id})
-    order = [d["process"] for d in sorted(lanes, key=lambda d: d["start"])]
-    L, M = pd.DataFrame(lanes), pd.DataFrame(marks)
-    y = alt.Y("process:N", sort=order, title=None, axis=alt.Axis(labelLimit=260))
-    bars = alt.Chart(L).mark_bar(color=PINK, cornerRadius=5, height=14).encode(
-        y=y, x=alt.X("start:T", title="UTC", axis=alt.Axis(format="%-I:%M %p", labelOverlap=True), scale=alt.Scale(domain=[
-            lo.tz_convert(None), hi.tz_convert(None)])), x2="end:T",
-        tooltip=["process", alt.Tooltip("seen:N", title="lifetime in trace"),
-                 alt.Tooltip("events:Q", format=",", title="events"),
-                 alt.Tooltip("before:N", title="started before window")])
-    pts = alt.Chart(M).mark_point(filled=True, size=140, shape="diamond", stroke="white", strokeWidth=1.5).encode(
-        y=y, x="time:T",
-        color=alt.Color("severity:N", scale=alt.Scale(domain=SEV_ORDER, range=[SEVERITY_COLORS[s] for s in SEV_ORDER]),
-                        legend=alt.Legend(title="finding severity", symbolType="diamond")),
-        tooltip=["process", "finding", "technique", "severity", alt.Tooltip("time:T", format="%-I:%M:%S %p")])
-    return _base((bars + pts).properties(height=alt.Step(36), title="Process activity lanes (incident ± "
-                                         f"{pad_min} min) — bar = process alive, diamond = finding").interactive(bind_y=False))
+    inc_lo, inc_hi = min(f.ts_start for f in findings), max(f.ts_end for f in findings)
+    lo, hi = inc_lo - pd.Timedelta(minutes=pad_min), inc_hi + pd.Timedelta(minutes=pad_min)
+    info = {u: store.proc(u) for u in procs}
+    life = {}
+    for uuid in procs:
+        p = info[uuid]
+        life[uuid] = (ts_of(p["first_ts"]) if p and p["first_ts"] else lo, ts_of(p["last_ts"]) if p and p["last_ts"] else hi)
+    order_u = sorted(procs, key=lambda u: max(life[u][0], lo))
+    order = [procs[u] for u in order_u]
+    idx = {procs[u]: i for i, u in enumerate(order_u)}
+    lanes, ticks, links = [], [], []
+    for uuid in order_u:
+        label, (s, t), p = procs[uuid], life[uuid], info[uuid]
+        lanes.append({"lane": label, "y": idx[label], "start": _naive(max(s, lo)), "end": _naive(min(t, hi)),
+                      "seen": f"{dt12(s)} → {dt12(t) if t.date() != s.date() else t12(t)}",
+                      "events": int(p["n_events"]) if p and p["n_events"] else 0,
+                      "started": "before this view" if s < lo else t12(s)})
+        seen = set()
+        for r in store.events("subject=? AND ts BETWEEN ? AND ?", (uuid, int(lo.value), int(hi.value)), cols="ts, type"):
+            key = (r["ts"] // 10**9, r["type"])
+            if key not in seen and len(seen) < 1500:
+                seen.add(key)
+                ticks.append({"lane": label, "y0": idx[label] - 0.17, "y1": idx[label] + 0.17,
+                              "time": _naive(ts_of(r["ts"])), "event": r["type"]})
+        parent = p["parent"] if p else None
+        if parent in procs and parent != uuid and s >= lo:
+            links.append({"y0": idx[procs[parent]], "y1": idx[label], "time": _naive(s),
+                          "link": f"{procs[parent]} → {label}"})
+    y = _lane_y(order)
+    x = _time_x("start:T", lo, hi)
+    band = alt.Chart(pd.DataFrame([{"a": _naive(inc_lo), "b": _naive(inc_hi)}])).mark_rect(
+        color=ROSE, opacity=0.09).encode(x=_time_x("a:T", lo, hi), x2="b:T")
+    bars = alt.Chart(pd.DataFrame(lanes)).mark_rule(strokeWidth=22, strokeCap="round", color="#F4D3DC").encode(
+        y=y, x=x, x2="end:T",
+        tooltip=[alt.Tooltip("lane:N", title="process"), alt.Tooltip("seen:N", title="lifetime in the log"),
+                 alt.Tooltip("started:N", title="started"), alt.Tooltip("events:Q", format=",", title="events")])
+    layers = [_lane_bands(order), band, bars]
+    if ticks:
+        layers.append(alt.Chart(pd.DataFrame(ticks)).mark_rule(strokeWidth=1.2, color=ROSE, opacity=0.4).encode(
+            x="time:T", y=_lane_y(order, "y0"), y2="y1:Q",
+            tooltip=[alt.Tooltip("lane:N", title="process"), "event",
+                     alt.Tooltip("time:T", format="%-I:%M:%S %p", title="time (UTC)")]))
+    if links:
+        layers.append(alt.Chart(pd.DataFrame(links)).mark_rule(strokeDash=[4, 3], color=MUTED, strokeWidth=1.6).encode(
+            x="time:T", y=_lane_y(order, "y0"), y2="y1:Q",
+            tooltip=[alt.Tooltip("link:N", title="parent → child"),
+                     alt.Tooltip("time:T", format="%-I:%M:%S %p", title="started")]))
+    # each finding sits on the process that performed it (the first process it names)
+    df = _num_frame(findings, nums, primary_ids,
+                    lambda f: [v for k, v in f.labels.items() if k.startswith("proc:")][:1])
+    df["y"] = [idx[l] + d for l, d in zip(df["lane"], _dodge(df, hi - lo))]
+    tip = [alt.Tooltip("n:N", title="#"), alt.Tooltip("lane:N", title="process"), "finding", "technique",
+           "severity", alt.Tooltip("time:T", format="%-I:%M:%S %p", title="time (UTC)")]
+    layers.append(_numbered_dots(df, tip, y))
+    return _titled(alt.layer(*layers), "Process activity",
+                   ["Bar = process alive · thin ticks = its key system calls · dashed line = parent started child · "
+                    "shaded = incident window.",
+                    "Numbered dots = findings (same numbers as above), on the process that performed them."],
+                   len(order))
 
 
 def hypotheses_chart(hyps: list[dict]) -> alt.Chart:

@@ -339,14 +339,22 @@ with T[2]:
     fs = primary if scope.startswith("Reconstructed") else result["findings"]
     if fs:
         stage_order = corr["sequence"] + sorted({f.tactic for f in fs} - set(corr["sequence"]))
-        tl_chart, tl = viz.timeline_chart(fs, prim_ids, stage_order)
-        chart(tl_chart.properties(title="Attack timeline — scroll to zoom, drag to pan, click the legend to filter"))
-        lanes = viz.process_lanes(store, primary)
+        nums = viz.chrono_numbers(fs)
+        st.html(viz.legend([(SEVERITY_COLORS[s], "circle", s) for s in viz.SEV_ORDER]
+                           + ([("#FFFFFF", "circle", "hollow = separate activity")] if fs is not primary else [])))
+        tl_chart, tl = viz.timeline_chart(fs, prim_ids, stage_order, nums)
+        chart(tl_chart)
+        st.html(viz.timeline_list(fs, nums, prim_ids))
+        lanes = viz.process_lanes(store, primary, nums, prim_ids)
         if lanes is not None:
             chart(lanes)
         with st.expander("Timeline table"):
-            st.dataframe(tl.sort_values("time")[["time", "stage", "technique", "finding", "severity", "confidence",
-                                                 "entities", "incident"]], hide_index=True, width="stretch")
+            tbl = pd.DataFrame([{"#": nums[f.id], "time (UTC)": dt12(f.ts_start), "stage": f.tactic,
+                                 "technique": f"{f.technique_id} {f.technique}", "finding": f"{f.id} {f.title}",
+                                 "severity": f.severity, "confidence": f.confidence,
+                                 "entities": ", ".join(dict.fromkeys(list(f.labels.values())[:4])),
+                                 "incident": "reconstructed" if f.id in prim_ids else "separate"} for f in fs])
+            st.dataframe(tbl.sort_values("#"), hide_index=True, width="stretch")
 
 # ------------------------------------------------------------------ ATT&CK matrix
 with T[3]:

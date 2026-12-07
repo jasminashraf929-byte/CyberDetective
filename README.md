@@ -93,8 +93,9 @@ Tabs:
   and the candidate-incident ranking chart.
 * **Log overview**: log statistics, event volume per minute with the incident shaded, event types, busiest processes,
   remote addresses, record types.
-* **Timeline**: interactive stage timeline plus process activity lanes (each involved process's lifetime, with its
-  findings marked).
+* **Timeline**: a swimlane per ATT&CK stage with every finding as a numbered dot (time order, colour = severity,
+  soft bar = duration) and a numbered key below it, plus a process-activity chart: each involved process's
+  lifetime, its key system calls, parent → child links and the same numbered findings.
 * **ATT&CK**: navigator-style matrix, one column per tactic and one tile per detected technique, coloured by
   severity.
 * **Graph**: processes, files, flows and remote IPs, or the finding-level attack path.
