@@ -1,6 +1,6 @@
 """CyberDetective — Streamlit UI.
 
-Workflow: Upload Dataset → Start Investigation → Specialist Agents → Correlate →
+Workflow: Upload Logs → Start Investigation → Specialist Agents → Correlate →
 Reconstruct Attack → Verify → Forensic Report.   Run:  streamlit run app.py
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ KIND_STYLE = {  # provenance graph node styling
     "proc": ("#800020", "dot"), "file": ("#E58FA3", "square"), "fobj": ("#E58FA3", "square"),
     "net": ("#C9A0AB", "diamond"), "ip": ("#4A0E1F", "triangle"),
 }
-STEPS = ["Upload Dataset", "Start Investigation", "Specialist Agents", "Correlate", "Reconstruct Attack",
+STEPS = ["Upload Logs", "Start Investigation", "Specialist Agents", "Correlate", "Reconstruct Attack",
          "Verify", "Forensic Report"]
 
 st.set_page_config(page_title="CyberDetective", page_icon="🕵️", layout="wide")
@@ -93,24 +93,25 @@ def fmt_ns(ns) -> str:
 
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
-    st.header("1 · Dataset")
-    mode = st.radio("Source", ["Local file or folder path", "Upload file(s)"],
-                    help="For multi-GB CADETS files use a local path: the parser streams from disk. "
-                         "Uploads are held in memory by Streamlit before they reach the parser.")
+    st.header("1 · Evidence logs")
+    st.caption("Kernel audit/provenance logs from the investigated host (CADETS CDM18 JSON lines). "
+               "No starting point is needed: the agents decide what is suspicious.")
+    mode = st.radio("How to provide the logs", ["Upload log file(s)", "Path on this computer"],
+                    help="Upload works for any size the browser can send; Streamlit keeps an upload in RAM "
+                         "while it transfers, so for multi-GB logs upload the .gz or use the path option.")
     paths: list[str] = []
-    if mode.startswith("Local"):
-        p = st.text_input("Path to a CDM file or a folder of them",
-                          placeholder=r"C:\data\ta1-cadets-e3-official.json.2   or   ~/data/cadets/")
-        if p.strip():
-            paths = [p.strip()]
-    else:
-        ups = st.file_uploader("CDM JSON lines (.json, .json.N, .gz, .tar.gz)", accept_multiple_files=True)
-        st.caption("Uploads are kept in RAM while transferring; a 3–4 GB file needs that much free memory. "
-                   "Prefer the path option for full CADETS files.")
+    if mode.startswith("Upload"):
+        ups = st.file_uploader("Log files (.json, .json.N, .gz, .tar.gz)", accept_multiple_files=True)
+        st.caption("Tip: a gzip-compressed log (.gz) is many times smaller to upload and is read directly.")
         if ups:
             paths = save_uploads(ups)
+    else:
+        p = st.text_input("Path to a log file or a folder of logs",
+                          placeholder=r"C:\logs\ta1-cadets-e3-official.json.2   or   ~/logs/cadets/")
+        if p.strip():
+            paths = [p.strip()]
     use_window = st.checkbox("Restrict to a time window (optional)", value=False,
-                             help="Default: the whole trace. Times are UTC.")
+                             help="Default: the whole log. Times are UTC.")
     w_start = st.text_input("Window start (UTC)", "2018-04-06 00:00:00", disabled=not use_window)
     w_end = st.text_input("Window end (UTC)", "2018-04-07 00:00:00", disabled=not use_window)
     force = st.checkbox("Re-parse even if cached", value=False)
@@ -145,35 +146,37 @@ result = st.session_state.get("result")
 store_path = st.session_state.get("store_path")
 step_bar(7 if result else 1 if store_path else 0)
 
-c1, c2, _ = st.columns([1, 1, 3])
-load_clicked = c1.button("📂 Load dataset", disabled=not paths, width="stretch")
-run_clicked = c2.button("🔎 Start investigation", type="primary", disabled=not (paths or store_path), width="stretch")
+c1, _ = st.columns([1, 3])
+run_clicked = c1.button("🔎 Start investigation", type="primary", disabled=not paths, width="stretch")
+loaded = st.session_state.get("load_key")
+if paths and loaded and json.loads(loaded)[0] != sorted(paths) and not run_clicked:
+    st.info("New logs selected — the results below are for the previous logs. Press **Start investigation**.")
 
-if (load_clicked or (run_clicked and not store_path)) and paths:
+if run_clicked:
     try:
         win = parse_window(use_window, w_start, w_end)
     except Exception as e:  # noqa: BLE001
         st.error(f"Time window: {e}")
         st.stop()
-    bar = st.progress(0.0, text="Streaming CDM records…")
+    load_key = json.dumps([sorted(paths), win])
+    if force or load_key != st.session_state.get("load_key") or not store_path:
+        bar = st.progress(0.0, text="Reading the logs…")
 
-    def prog(done, total, name):
-        bar.progress(min(1.0, done / total), text=f"Parsing {name}: {done / 2**20:,.0f} / {total / 2**20:,.0f} MB")
-    try:
-        stobj, cached = open_or_build(paths, CACHE, window=win, progress=prog, force=force)
-    except Exception as e:  # noqa: BLE001
+        def prog(done, total, name):
+            bar.progress(min(1.0, done / total),
+                         text=f"Reading {Path(name).name}: {done / 2**20:,.0f} / {total / 2**20:,.0f} MB")
+        try:
+            stobj, cached = open_or_build(paths, CACHE, window=win, progress=prog, force=force)
+        except Exception as e:  # noqa: BLE001
+            bar.empty()
+            st.error(f"Could not read the logs: {e}")
+            st.stop()
         bar.empty()
-        st.error(f"Could not load dataset: {e}")
-        st.stop()
-    bar.empty()
-    st.session_state["store_path"] = str(stobj.path)
-    st.session_state["from_cache"] = cached
+        st.session_state.update(store_path=str(stobj.path), from_cache=cached, load_key=load_key)
+        stobj.close()
+        store_path = str(stobj.path)
     st.session_state.pop("result", None)
     st.session_state.pop("evaluation", None)
-    stobj.close()
-    store_path, result = str(stobj.path), None
-    if not run_clicked:
-        st.rerun()  # refresh the workflow bar
 
 store = get_store(store_path) if store_path else None
 
@@ -191,12 +194,12 @@ if run_clicked and store:
     st.rerun()
 
 if not store:
-    st.info("Point the sidebar at a CADETS CDM file (or folder) and press **Load dataset**, then "
-            "**Start investigation**. Large files are parsed once and cached under `cache/`.")
+    st.info("Upload the host's logs in the sidebar and press **Start investigation**. "
+            "Logs are indexed once and cached under `cache/`, so re-running on the same logs is instant.")
     st.stop()
 
 meta = store.meta()
-tabs = st.tabs(["📊 Dataset & EDA", "🧭 Investigation", "⏱️ Timeline", "🕸️ Provenance graph",
+tabs = st.tabs(["📊 Log overview", "🧭 Investigation", "⏱️ Timeline", "🕸️ Provenance graph",
                 "🔍 Findings & evidence", "⚖️ Hypotheses & critique", "📏 Evaluation", "📄 Report"])
 
 # ------------------------------------------------------------------ EDA

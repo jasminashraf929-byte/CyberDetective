@@ -74,17 +74,19 @@ anywhere, e.g. `~/data/ta1-cadets-e3-official.json/`. The 2018-04-06 attack is i
 streamlit run app.py
 ```
 
-Open http://localhost:8501, paste the path to `ta1-cadets-e3-official.json.2` (or its folder) into the sidebar,
-press **Load dataset**, then **Start investigation**.
+Open http://localhost:8501, upload the host's logs in the sidebar (e.g. `ta1-cadets-e3-official.json.2`, or the
+same file gzip-compressed), and press **Start investigation**. That is the whole workflow: nothing is trained, and
+no starting point is given — the logs are indexed, the agents look for suspicious behaviour, and the report comes out.
 
-* The first load streams the whole file once and writes a SQLite store under `cache/` (measured on this project's
-  Windows laptop: **278 s**, peak RAM ≈ 370 MB, store ≈ 770 MB). Every later load of the same file is instant.
-* A cached investigation (all agents → report) takes about **6 s** with the rule-based engine.
-* Uploading through the browser is supported for smaller files, but Streamlit holds uploads in RAM — use the
-  path box for full CADETS files.
+* The CADETS file *is* the evidence log: kernel audit/provenance records captured on the attacked FreeBSD host.
+* The first investigation of a log streams it once into a SQLite index under `cache/` (measured on this project's
+  Windows laptop: **278 s** for the 3.4 GB `.json.2`, peak RAM ≈ 370 MB, index ≈ 770 MB). Re-investigating the
+  same log skips this step; a cached investigation (all agents → report) takes about **6 s** with the rule engine.
+* Streamlit keeps an upload in RAM while it transfers. For multi-GB logs upload the `.gz` (≈ 19× smaller on a sample slice), or
+  choose **Path on this computer** and paste the file or folder path.
 * The time-window filter is optional and off by default.
 
-Tabs: **Dataset & EDA** · **Investigation** (incident, entry point, incident ranking, agent trace) · **Timeline**
+Tabs: **Log overview** · **Investigation** (incident, entry point, incident ranking, agent trace) · **Timeline**
 (interactive) · **Provenance graph** (processes/files/flows, or finding-level attack path) · **Findings & evidence**
 (raw CDM records + event UUIDs per finding) · **Hypotheses & critique** · **Evaluation** · **Report** (Markdown,
 HTML and JSON downloads).
